@@ -11,7 +11,7 @@ $logoHref = ($userRole === 'accountant') ? 'reports.php' : 'index.php';
     </a>
     <nav class="admin-nav-links">
         <?php if (in_array($userRole, ['superadmin', 'operator', 'engineer'], true)): ?>
-            <a href="index.php" class="<?= $currentPage === 'index.php' ? 'active' : '' ?>">Active Orders</a>
+            <a href="index.php" class="<?= $currentPage === 'index.php' ? 'active' : '' ?>">Orders</a>
         <?php endif; ?>
 
         <?php if (in_array($userRole, ['superadmin', 'operator'], true)): ?>

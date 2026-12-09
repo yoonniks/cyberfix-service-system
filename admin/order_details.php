@@ -15,7 +15,7 @@ if ($orderId <= 0) {
     exit;
 }
 
-function recalculateOrderTotals(PDO $pdo, int $orderId, int $deviceId, ?int $initialServiceId): void {
+function recalculateOrderTotals(PDO $pdo, int $orderId, ?int $initialServiceId): void {
     $baseCost = 0.0;
     $baseHours = 0.0;
 
@@ -35,10 +35,10 @@ function recalculateOrderTotals(PDO $pdo, int $orderId, int $deviceId, ?int $ini
             COALESCE(SUM(s.estimated_hours), 0) AS sum_hours
         FROM Applied_Services a
         JOIN Services s ON a.service_id = s.service_id
-        WHERE a.device_id = :did
+        WHERE a.order_id = :oid
           AND a.result_status != 'Failed_Needs_Another_Service'
     ");
-    $appStmt->execute(['did' => $deviceId]);
+    $appStmt->execute(['oid' => $orderId]);
     $totals = $appStmt->fetch();
 
     $finalCost = $baseCost + (float)($totals['sum_price'] ?? 0);
@@ -123,10 +123,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_issue'])) {
     $assignedEmp = !empty($_POST['employee_id']) ? (int)$_POST['employee_id'] : ($currentEmployeeId ?: null);
 
     $stmt = $pdo->prepare("
-        INSERT INTO Device_Issues (device_id, issue_type_id, registration_date, issue_description, employee_id, status)
-        VALUES (:did, :itid, NOW(), :desc, :eid, 'Diagnosing')
+        INSERT INTO Device_Issues (order_id, device_id, issue_type_id, registration_date, issue_description, employee_id, status)
+        VALUES (:oid, :did, :itid, NOW(), :desc, :eid, 'Diagnosing')
     ");
     $stmt->execute([
+        'oid'  => $orderId,
         'did'  => $deviceId,
         'itid' => $issueTypeId,
         'desc' => $desc,
@@ -142,8 +143,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_issue_status']
     $status = trim($_POST['status']);
     $resSql = in_array($status, ['Resolved', 'Unresolvable'], true) ? ", resolution_date = NOW()" : ", resolution_date = NULL";
 
-    $stmt = $pdo->prepare("UPDATE Device_Issues SET status = :st $resSql WHERE issue_id = :iid AND device_id = :did");
-    $stmt->execute(['st' => $status, 'iid' => $issueId, 'did' => $deviceId]);
+    $stmt = $pdo->prepare("UPDATE Device_Issues SET status = :st $resSql WHERE issue_id = :iid AND order_id = :oid");
+    $stmt->execute(['st' => $status, 'iid' => $issueId, 'oid' => $orderId]);
 
     header("Location: order_details.php?order_id={$orderId}&msg=issue_updated");
     exit;
@@ -156,8 +157,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_issue'])) {
     }
     $issueId = (int)$_POST['issue_id'];
     try {
-        $stmt = $pdo->prepare("DELETE FROM Device_Issues WHERE issue_id = :iid AND device_id = :did");
-        $stmt->execute(['iid' => $issueId, 'did' => $deviceId]);
+        $stmt = $pdo->prepare("DELETE FROM Device_Issues WHERE issue_id = :iid AND order_id = :oid");
+        $stmt->execute(['iid' => $issueId, 'oid' => $orderId]);
         header("Location: order_details.php?order_id={$orderId}&msg=issue_deleted");
         exit;
     } catch (PDOException $e) {
@@ -173,17 +174,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_applied_service']
     $compSql = ($resStatus === 'Successful') ? "NOW()" : "NULL";
 
     $stmt = $pdo->prepare("
-        INSERT INTO Applied_Services (device_id, issue_id, service_id, start_date, result_status, completion_date)
-        VALUES (:did, :iid, :sid, NOW(), :rst, $compSql)
+        INSERT INTO Applied_Services (order_id, device_id, issue_id, service_id, start_date, result_status, completion_date)
+        VALUES (:oid, :did, :iid, :sid, NOW(), :rst, $compSql)
     ");
     $stmt->execute([
+        'oid' => $orderId,
         'did' => $deviceId,
         'iid' => $issueId,
         'sid' => $serviceId,
         'rst' => $resStatus
     ]);
 
-    recalculateOrderTotals($pdo, $orderId, $deviceId, $initialServiceId);
+    recalculateOrderTotals($pdo, $orderId, $initialServiceId);
 
     header("Location: order_details.php?order_id={$orderId}&msg=service_added");
     exit;
@@ -194,10 +196,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_applied_status
     $resStatus = trim($_POST['result_status']);
     $compSql = ($resStatus === 'Successful') ? ", completion_date = NOW()" : ", completion_date = NULL";
 
-    $stmt = $pdo->prepare("UPDATE Applied_Services SET result_status = :rst $compSql WHERE applied_service_id = :aid AND device_id = :did");
-    $stmt->execute(['rst' => $resStatus, 'aid' => $appId, 'did' => $deviceId]);
+    $stmt = $pdo->prepare("UPDATE Applied_Services SET result_status = :rst $compSql WHERE applied_service_id = :aid AND order_id = :oid");
+    $stmt->execute(['rst' => $resStatus, 'aid' => $appId, 'oid' => $orderId]);
 
-    recalculateOrderTotals($pdo, $orderId, $deviceId, $initialServiceId);
+    recalculateOrderTotals($pdo, $orderId, $initialServiceId);
 
     header("Location: order_details.php?order_id={$orderId}&msg=service_updated");
     exit;
@@ -209,10 +211,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_applied_servic
         exit;
     }
     $appId = (int)$_POST['applied_service_id'];
-    $stmt = $pdo->prepare("DELETE FROM Applied_Services WHERE applied_service_id = :aid AND device_id = :did");
-    $stmt->execute(['aid' => $appId, 'did' => $deviceId]);
+    $stmt = $pdo->prepare("DELETE FROM Applied_Services WHERE applied_service_id = :aid AND order_id = :oid");
+    $stmt->execute(['aid' => $appId, 'oid' => $orderId]);
 
-    recalculateOrderTotals($pdo, $orderId, $deviceId, $initialServiceId);
+    recalculateOrderTotals($pdo, $orderId, $initialServiceId);
 
     header("Location: order_details.php?order_id={$orderId}&msg=service_deleted");
     exit;
@@ -230,10 +232,10 @@ $issuesStmt = $pdo->prepare("
     FROM Device_Issues di
     JOIN Issue_Types it ON di.issue_type_id = it.issue_type_id
     LEFT JOIN Employees e ON di.employee_id = e.employee_id
-    WHERE di.device_id = :did
+    WHERE di.order_id = :oid
     ORDER BY di.registration_date DESC
 ");
-$issuesStmt->execute(['did' => $deviceId]);
+$issuesStmt->execute(['oid' => $orderId]);
 $issues = $issuesStmt->fetchAll();
 
 $appliedStmt = $pdo->prepare("
@@ -248,10 +250,10 @@ $appliedStmt = $pdo->prepare("
     JOIN Services s ON a.service_id = s.service_id
     JOIN Device_Issues di ON a.issue_id = di.issue_id
     JOIN Issue_Types it ON di.issue_type_id = it.issue_type_id
-    WHERE a.device_id = :did
+    WHERE a.order_id = :oid
     ORDER BY a.start_date DESC
 ");
-$appliedStmt->execute(['did' => $deviceId]);
+$appliedStmt->execute(['oid' => $orderId]);
 $appliedServices = $appliedStmt->fetchAll();
 ?>
 <!DOCTYPE html>
@@ -260,7 +262,7 @@ $appliedServices = $appliedStmt->fetchAll();
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CyberFix Admin - Order #<?= $order['order_id'] ?> Details</title>
-    <link rel="stylesheet" href="../assets/css/style_admin.css?v=2">
+    <link rel="stylesheet" href="../assets/css/style_admin.css">
     <link rel="icon" type="image/png" href="../assets/img/logo.png">
 </head>
 <body>

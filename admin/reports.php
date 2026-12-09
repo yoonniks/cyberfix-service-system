@@ -1,100 +1,104 @@
 <?php
 require_once '../includes/auth.php';
-require_once '../includes/helpers.php';
 require_once '../config/db.php';
 
 checkAccess(['Superadmin', 'Accountant']);
 
-$dateFrom = trim($_GET['date_from'] ?? '');
-$dateTo   = trim($_GET['date_to'] ?? '');
+// Визначаємо мінімальний місяць з даними (вересень 2026) та поточний місяць
+$dbMinMonth   = $pdo->query("SELECT DATE_FORMAT(MIN(order_date), '%Y-%m') FROM Orders")->fetchColumn();
+$minMonth     = $dbMinMonth ?: '2026-09';
+$currentMonth = date('Y-m');
 
-$orderWhere = [];
-$orderParams = [];
+$monthParam = trim($_GET['month'] ?? $currentMonth);
+$isAllTime  = ($monthParam === 'all');
 
-if ($dateFrom !== '') {
-    $orderWhere[] = "DATE(o.order_date) >= :date_from";
-    $orderParams['date_from'] = $dateFrom;
+if (!$isAllTime) {
+    if (!preg_match('/^\d{4}-\d{2}$/', $monthParam)) {
+        $monthParam = $currentMonth;
+    }
+    if ($monthParam < $minMonth) {
+        $monthParam = $minMonth;
+    }
+    if ($monthParam > $currentMonth) {
+        $monthParam = $currentMonth;
+    }
 }
-if ($dateTo !== '') {
-    $orderWhere[] = "DATE(o.order_date) <= :date_to";
-    $orderParams['date_to'] = $dateTo;
+
+$closedWhere  = ["o.order_status = 'Completed'"];
+$openedWhere  = [];
+$periodParams = [];
+
+if (!$isAllTime) {
+    $dateFrom = $monthParam . '-01';
+    $dateTo   = date('Y-m-t', strtotime($dateFrom));
+
+    $closedWhere[] = "DATE(COALESCE(o.completion_date, o.order_date)) >= :date_from";
+    $closedWhere[] = "DATE(COALESCE(o.completion_date, o.order_date)) <= :date_to";
+
+    $openedWhere[] = "DATE(o.order_date) >= :date_from";
+    $openedWhere[] = "DATE(o.order_date) <= :date_to";
+
+    $periodParams['date_from'] = $dateFrom;
+    $periodParams['date_to']   = $dateTo;
+
+    $prevMonth  = date('Y-m', strtotime($dateFrom . ' -1 month'));
+    $nextMonth  = date('Y-m', strtotime($dateFrom . ' +1 month'));
+    $monthLabel = date('F Y', strtotime($dateFrom));
+} else {
+    $prevMonth  = $currentMonth;
+    $nextMonth  = $currentMonth;
+    $monthLabel = 'All Time';
 }
 
-$orderWhereSql = count($orderWhere) > 0 ? 'WHERE ' . implode(' AND ', $orderWhere) : '';
+$closedWhereSql = 'WHERE ' . implode(' AND ', $closedWhere);
+$openedWhereSql = count($openedWhere) > 0 ? ('WHERE ' . implode(' AND ', $openedWhere)) : '';
 
-// 1. Фінансові показники за період
-$finStmt = $pdo->prepare("
+// 1. Виручка по закритих у цьому періоді замовленнях (за completion_date)
+$revStmt = $pdo->prepare("
     SELECT 
-        COALESCE(SUM(CASE WHEN o.payment_status = 'Paid' THEN o.total_cost ELSE 0 END), 0) AS paid_rev,
-        COALESCE(SUM(CASE WHEN o.payment_status = 'Unpaid' THEN o.total_cost ELSE 0 END), 0) AS unpaid_rev,
-        SUM(CASE WHEN o.order_status = 'Completed' THEN 1 ELSE 0 END) AS closed_cnt,
-        COALESCE(SUM(CASE WHEN o.order_status = 'Completed' THEN o.total_cost ELSE 0 END), 0) AS completed_rev
+        COALESCE(SUM(o.total_cost), 0) AS completed_rev,
+        COUNT(o.order_id) AS completed_cnt
     FROM Orders o
-    $orderWhereSql
+    $closedWhereSql
 ");
-$finStmt->execute($orderParams);
-$finData = $finStmt->fetch();
+$revStmt->execute($periodParams);
+$revRow = $revStmt->fetch();
 
-$paidRevenue    = (float)($finData['paid_rev'] ?? 0);
-$unpaidRevenue  = (float)($finData['unpaid_rev'] ?? 0);
-$completedCount = (int)($finData['closed_cnt'] ?? 0);
-$completedRev   = (float)($finData['completed_rev'] ?? 0);
-$avgOrder       = $completedCount > 0 ? ($completedRev / $completedCount) : 0;
+$totalRevenue   = (float)$revRow['completed_rev'];
+$completedCount = (int)$revRow['completed_cnt'];
+$avgOrder       = $completedCount > 0 ? ($totalRevenue / $completedCount) : 0;
 
-// Фонд оплати праці активних співробітників
-$payrollStmt = $pdo->query("
-    SELECT COALESCE(SUM(CASE WHEN work_status = 'Active' THEN salary ELSE 0 END), 0) AS active_payroll
-    FROM Employees
-");
-$activePayroll = (float)($payrollStmt->fetchColumn() ?? 0);
-
-// 2. Діаграма №1: Статуси замовлень
-$stStmt = $pdo->prepare("
-    SELECT o.order_status, COUNT(*) AS cnt
-    FROM Orders o
-    $orderWhereSql
-    GROUP BY o.order_status
-");
-$stStmt->execute($orderParams);
-$statusRows = $stStmt->fetchAll();
-
-$statusLabels = [];
-$statusCounts = [];
-foreach ($statusRows as $sr) {
-    $statusLabels[] = str_replace('_', ' ', $sr['order_status']);
-    $statusCounts[] = (int)$sr['cnt'];
-}
-
-// 3. Діаграма №2: Дохід по категоріях пристроїв
-$catStmt = $pdo->prepare("
+// Скільки замовлень було ВІДКРИТО (прийнято) в цьому періоді (за order_date)
+$opStmt = $pdo->prepare("
     SELECT 
-        COALESCE(dt.device_kind, 'Other') AS device_kind,
-        COUNT(o.order_id) AS orders_count,
-        COALESCE(SUM(o.total_cost), 0) AS category_sum
+        COUNT(o.order_id) AS opened_cnt,
+        COALESCE(SUM(CASE WHEN o.order_status != 'Completed' THEN o.total_cost ELSE 0 END), 0) AS active_rev,
+        SUM(CASE WHEN o.order_status != 'Completed' THEN 1 ELSE 0 END) AS still_active_cnt
     FROM Orders o
-    JOIN Devices d ON o.device_id = d.device_id
-    LEFT JOIN Device_Types dt ON d.type_id = dt.type_id
-    $orderWhereSql
-    GROUP BY dt.device_kind
-    ORDER BY category_sum DESC
+    $openedWhereSql
 ");
-$catStmt->execute($orderParams);
-$byCategory = $catStmt->fetchAll();
+$opStmt->execute($periodParams);
+$opRow = $opStmt->fetch();
 
-$catLabels = [];
-$catSums   = [];
-foreach ($byCategory as $cat) {
-    $catLabels[] = $cat['device_kind'];
-    $catSums[]   = (float)$cat['category_sum'];
-}
+$openedCount      = (int)$opRow['opened_cnt'];
+$pendingRevenue   = (float)$opRow['active_rev'];
+$stillActiveCount = (int)$opRow['still_active_cnt'];
 
-// 4. Діаграма №3 та детальний зарплатний реєстр персоналу
+// 2. Зарплатний реєстр персоналу (унікальні імена параметрів для PDO без емуляції)
 $engJoinCond = "e.employee_id = o.lead_employee_id";
-if ($dateFrom !== '') {
-    $engJoinCond .= " AND DATE(o.order_date) >= :date_from";
-}
-if ($dateTo !== '') {
-    $engJoinCond .= " AND DATE(o.order_date) <= :date_to";
+$engParams   = [];
+if (!$isAllTime) {
+    $engJoinCond .= " AND (
+        (o.order_status = 'Completed' AND DATE(COALESCE(o.completion_date, o.order_date)) BETWEEN :df1 AND :dt1)
+        OR
+        (o.order_status != 'Completed' AND DATE(o.order_date) BETWEEN :df2 AND :dt2)
+    )";
+    $engParams = [
+        'df1' => $dateFrom,
+        'dt1' => $dateTo,
+        'df2' => $dateFrom,
+        'dt2' => $dateTo,
+    ];
 }
 
 $payrollLedgerStmt = $pdo->prepare("
@@ -112,77 +116,210 @@ $payrollLedgerStmt = $pdo->prepare("
     FROM Employees e
     LEFT JOIN Orders o ON $engJoinCond
     GROUP BY e.employee_id
-    ORDER BY e.staff_type ASC, e.employee_id ASC
+    ORDER BY FIELD(e.staff_type, 'Admin', 'Accountant', 'Operator', 'Engineer', 'Support'), e.employee_id ASC
 ");
-$payrollLedgerStmt->execute($orderParams);
+$payrollLedgerStmt->execute($engParams);
 $staffLedger = $payrollLedgerStmt->fetchAll();
 
-$engLabels    = [];
-$engActive    = [];
-$engCompleted = [];
+$monthsCount = 1;
+if ($isAllTime) {
+    $mCnt = (int)$pdo->query("SELECT COUNT(DISTINCT DATE_FORMAT(COALESCE(completion_date, order_date), '%Y-%m')) FROM Orders")->fetchColumn();
+    $monthsCount = max(1, $mCnt);
+}
+
+$activeOperatorsCount = 0;
 foreach ($staffLedger as $st) {
+    if ($st['staff_type'] === 'Operator' && $st['work_status'] === 'Active') {
+        $activeOperatorsCount++;
+    }
+}
+$operatorPoolRate = 0.03; // 3% від виручки на відділ операторів
+$operatorRateEach = $activeOperatorsCount > 0 ? ($operatorPoolRate / $activeOperatorsCount) : 0.0;
+$engineerCommRate = 0.20; 
+
+$activePayroll = 0.0;
+$engineersOnly = [];
+foreach ($staffLedger as $st) {
+    $isActive = ($st['work_status'] === 'Active');
+    $bSal     = (float)$st['base_salary'] * $monthsCount;
+    $comm     = 0.0;
+
+    if ($isActive) {
+        if ($st['staff_type'] === 'Engineer') {
+            $comm = round((float)$st['earned_total'] * $engineerCommRate, 2);
+        } elseif ($st['staff_type'] === 'Operator') {
+            $comm = round($totalRevenue * $operatorRateEach, 2);
+        }
+        $activePayroll += ($bSal + $comm);
+    } else {
+        $activePayroll += round($bSal * 0.50, 2);
+    }
+
     if ($st['staff_type'] === 'Engineer') {
-        $engLabels[]    = $st['full_name'];
-        $engActive[]    = (int)$st['active_orders'];
-        $engCompleted[] = (int)$st['completed_orders'];
+        $engineersOnly[] = $st;
     }
 }
 
-// 5. ТОП виконаних послуг (Applied_Services)
-$appWhere = [];
-$appParams = [];
-if ($dateFrom !== '') {
-    $appWhere[] = "DATE(a.start_date) >= :date_from";
-    $appParams['date_from'] = $dateFrom;
-}
-if ($dateTo !== '') {
-    $appWhere[] = "DATE(a.start_date) <= :date_to";
-    $appParams['date_to'] = $dateTo;
-}
-$appWhereSql = count($appWhere) > 0 ? 'WHERE ' . implode(' AND ', $appWhere) : '';
+$netBalance = $totalRevenue - $activePayroll;
 
-$topSrvStmt = $pdo->prepare("
+// 3. Графік №1: Динаміка потоку замовлень (Opened vs Closed)
+$flowLabels = [];
+$flowOpened = [];
+$flowClosed = [];
+
+if ($isAllTime) {
+    $flowRows = $pdo->query("
+        SELECT m.ym,
+               COALESCE(op.opened_cnt, 0) AS opened_cnt,
+               COALESCE(cl.closed_cnt, 0) AS closed_cnt
+        FROM (
+            SELECT DISTINCT DATE_FORMAT(order_date, '%Y-%m') AS ym FROM Orders
+            UNION
+            SELECT DISTINCT DATE_FORMAT(completion_date, '%Y-%m') AS ym FROM Orders WHERE completion_date IS NOT NULL
+        ) m
+        LEFT JOIN (
+            SELECT DATE_FORMAT(order_date, '%Y-%m') AS ym, COUNT(*) AS opened_cnt
+            FROM Orders GROUP BY ym
+        ) op ON m.ym = op.ym
+        LEFT JOIN (
+            SELECT DATE_FORMAT(completion_date, '%Y-%m') AS ym, COUNT(*) AS closed_cnt
+            FROM Orders WHERE order_status = 'Completed' AND completion_date IS NOT NULL GROUP BY ym
+        ) cl ON m.ym = cl.ym
+        ORDER BY m.ym ASC
+    ")->fetchAll();
+
+    foreach ($flowRows as $fr) {
+        $flowLabels[] = date('M Y', strtotime($fr['ym'] . '-01'));
+        $flowOpened[] = (int)$fr['opened_cnt'];
+        $flowClosed[] = (int)$fr['closed_cnt'];
+    }
+} else {
+    $flowStmt = $pdo->prepare("
+        SELECT d.dt,
+               COALESCE(op.opened_cnt, 0) AS opened_cnt,
+               COALESCE(cl.closed_cnt, 0) AS closed_cnt
+        FROM (
+            SELECT DISTINCT DATE(order_date) AS dt FROM Orders WHERE DATE(order_date) BETWEEN :df1 AND :dt1
+            UNION
+            SELECT DISTINCT DATE(completion_date) AS dt FROM Orders WHERE order_status = 'Completed' AND DATE(completion_date) BETWEEN :df2 AND :dt2
+        ) d
+        LEFT JOIN (
+            SELECT DATE(order_date) AS dt, COUNT(*) AS opened_cnt
+            FROM Orders WHERE DATE(order_date) BETWEEN :df3 AND :dt3 GROUP BY dt
+        ) op ON d.dt = op.dt
+        LEFT JOIN (
+            SELECT DATE(completion_date) AS dt, COUNT(*) AS closed_cnt
+            FROM Orders WHERE order_status = 'Completed' AND DATE(completion_date) BETWEEN :df4 AND :dt4 GROUP BY dt
+        ) cl ON d.dt = cl.dt
+        ORDER BY d.dt ASC
+    ");
+    $flowStmt->execute([
+        'df1' => $dateFrom, 'dt1' => $dateTo,
+        'df2' => $dateFrom, 'dt2' => $dateTo,
+        'df3' => $dateFrom, 'dt3' => $dateTo,
+        'df4' => $dateFrom, 'dt4' => $dateTo,
+    ]);
+    $flowRows = $flowStmt->fetchAll();
+
+    foreach ($flowRows as $fr) {
+        $flowLabels[] = date('d M', strtotime($fr['dt']));
+        $flowOpened[] = (int)$fr['opened_cnt'];
+        $flowClosed[] = (int)$fr['closed_cnt'];
+    }
+}
+
+// 4. Графік №2: Дохід по категоріях техніки (по закритих замовленнях за період)
+$catStmt = $pdo->prepare("
+    SELECT 
+        COALESCE(dt.device_kind, 'Other') AS device_kind,
+        COUNT(o.order_id) AS orders_count,
+        COALESCE(SUM(o.total_cost), 0) AS category_sum
+    FROM Orders o
+    JOIN Devices d ON o.device_id = d.device_id
+    LEFT JOIN Device_Types dt ON d.type_id = dt.type_id
+    $closedWhereSql
+    GROUP BY dt.device_kind
+    ORDER BY category_sum DESC
+");
+$catStmt->execute($periodParams);
+$byCategory = $catStmt->fetchAll();
+
+$catLabels = [];
+$catSums   = [];
+foreach ($byCategory as $cat) {
+    $catLabels[] = $cat['device_kind'];
+    $catSums[]   = (float)$cat['category_sum'];
+}
+
+// 5. Графік №3: Завантаженість інженерів (закриті за період + активні)
+$engLabels    = [];
+$engCompleted = [];
+$engActive    = [];
+foreach ($engineersOnly as $eng) {
+    $engLabels[]    = $eng['full_name'];
+    $engCompleted[] = (int)$eng['completed_orders'];
+    $engActive[]    = (int)$eng['active_orders'];
+}
+
+// 6. ТОП виконаних послуг
+$topServices = $pdo->query("
     SELECT 
         s.service_name,
-        COUNT(a.applied_service_id) AS times_used,
-        SUM(CASE WHEN a.result_status = 'Successful' THEN 1 ELSE 0 END) AS success_cnt,
-        COALESCE(SUM(CASE WHEN a.result_status != 'Failed_Needs_Another_Service' THEN s.base_price ELSE 0 END), 0) AS total_billed
-    FROM Applied_Services a
-    JOIN Services s ON a.service_id = s.service_id
-    $appWhereSql
+        COUNT(a.applied_service_id) AS times_applied,
+        SUM(CASE WHEN a.result_status = 'Successful' THEN 1 ELSE 0 END) AS success_count,
+        COALESCE(SUM(CASE WHEN a.result_status = 'Successful' THEN s.base_price ELSE 0 END), 0) AS total_generated
+    FROM Services s
+    LEFT JOIN Applied_Services a ON s.service_id = a.service_id
     GROUP BY s.service_id
-    ORDER BY times_used DESC, total_billed DESC
+    HAVING times_applied > 0
+    ORDER BY times_applied DESC, total_generated DESC
     LIMIT 10
-");
-$topSrvStmt->execute($appParams);
-$topServices = $topSrvStmt->fetchAll();
+")->fetchAll();
 
-// 6. Знеособлений фінансовий реєстр замовлень (тільки перегляд, без імені клієнта та моделі пристрою)
-$payOrdersStmt = $pdo->prepare("
+// 7. Статистика виявлених несправностей
+$byIssueType = $pdo->query("
+    SELECT 
+        it.type_name,
+        COUNT(di.issue_id) AS issues_count,
+        SUM(CASE WHEN di.status = 'Resolved' THEN 1 ELSE 0 END) AS resolved_count
+    FROM Issue_Types it
+    LEFT JOIN Device_Issues di ON it.issue_type_id = di.issue_type_id
+    GROUP BY it.issue_type_id
+    ORDER BY issues_count DESC
+")->fetchAll();
+
+// 8. Закриті замовлення за обраний період (по completion_date)
+$compStmt = $pdo->prepare("
     SELECT 
         o.order_id,
-        o.order_date,
-        o.order_status,
+        c.client_type,
+        d.brand,
+        d.model,
+        s.service_name,
+        CONCAT(e.first_name, ' ', e.last_name) AS engineer_name,
         o.total_cost,
-        o.payment_status,
-        o.payment_method,
-        c.client_type
+        o.order_date,
+        o.completion_date
     FROM Orders o
     JOIN Clients c ON o.client_id = c.client_id
-    $orderWhereSql
-    ORDER BY o.order_id DESC
-    LIMIT 15
+    JOIN Devices d ON o.device_id = d.device_id
+    LEFT JOIN Services s ON o.initial_service_id = s.service_id
+    LEFT JOIN Employees e ON o.lead_employee_id = e.employee_id
+    $closedWhereSql
+    ORDER BY o.completion_date DESC, o.order_id DESC
+    LIMIT 25
 ");
-$payOrdersStmt->execute($orderParams);
-$paymentOrders = $payOrdersStmt->fetchAll();
+
+$compStmt->execute($periodParams);
+$completedOrders = $compStmt->fetchAll();
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>CyberFix Admin - Accounting & Reports</title>
-    <link rel="stylesheet" href="../assets/css/style_admin.css?v=3">
+    <title>CyberFix Admin - Financial & Service Reports</title>
+    <link rel="stylesheet" href="../assets/css/style_admin.css">
     <link rel="icon" type="image/png" href="../assets/img/logo.png">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
@@ -190,155 +327,92 @@ $paymentOrders = $payOrdersStmt->fetchAll();
     <div class="container min-page-height">
         <?php include '../includes/admin_header.php'; ?>
 
-        <h1 class="page-title">Accounting, Payroll & Financial Analytics</h1>
-        <p class="page-subtitle">Read-only financial ledger, employee payroll summary, and service revenue statistics</p>
+        <h1 class="page-title">Financial & Service Reports</h1>
+        <p class="page-subtitle">Monthly revenue summary, order flow dynamics, staff payroll ledger, and repair analytics</p>
 
-        <div class="admin-section-box">
-            <h3>Filter Financial Period</h3>
-            <form action="reports.php" method="GET" style="display: flex; gap: 15px; align-items: flex-end; flex-wrap: wrap;">
-                <div class="form-group">
-                    <label>Date From</label>
-                    <input type="date" name="date_from" value="<?= htmlspecialchars($dateFrom) ?>">
+        <!-- Перемикач місяців зі стрілочками -->
+        <div class="admin-section-box" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;">
+            <div style="display: flex; align-items: center; gap: 12px;">
+                <?php if (!$isAllTime && $monthParam > $minMonth): ?>
+                    <a href="reports.php?month=<?= urlencode($prevMonth) ?>" class="btn-secondary" title="Previous Month">&larr; Prev Month</a>
+                <?php else: ?>
+                    <span class="btn-secondary" style="opacity: 0.45; pointer-events: none;">&larr; Prev Month</span>
+                <?php endif; ?>
+
+                <div style="min-width: 170px; text-align: center; font-size: 18px; font-weight: 700; color: #705DFB;">
+                    <?= htmlspecialchars($monthLabel) ?>
                 </div>
-                <div class="form-group">
-                    <label>Date To</label>
-                    <input type="date" name="date_to" value="<?= htmlspecialchars($dateTo) ?>">
-                </div>
-                <div style="display: flex; gap: 10px;">
-                    <button type="submit" class="btn-primary">Filter Period</button>
-                    <a href="reports.php" class="btn-secondary">All Time</a>
-                </div>
-            </form>
+
+                <?php if (!$isAllTime && $monthParam < $currentMonth): ?>
+                    <a href="reports.php?month=<?= urlencode($nextMonth) ?>" class="btn-secondary" title="Next Month">Next Month &rarr;</a>
+                <?php else: ?>
+                    <span class="btn-secondary" style="opacity: 0.45; pointer-events: none;">Next Month &rarr;</span>
+                <?php endif; ?>
+            </div>
+
+            <div style="display: flex; gap: 10px; align-items: center;">
+                <?php if ($isAllTime || $monthParam !== $currentMonth): ?>
+                    <a href="reports.php?month=<?= $currentMonth ?>" class="btn-primary">Current Month (<?= date('M Y') ?>)</a>
+                <?php endif; ?>
+                <?php if (!$isAllTime): ?>
+                    <a href="reports.php?month=all" class="btn-secondary">All Time Summary</a>
+                <?php endif; ?>
+            </div>
         </div>
 
-        <div class="admin-stats">
+        <!-- KPI Картки -->
+        <div class="admin-stats" style="grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));">
             <div class="stat-card">
-                <h3 style="color: #28a745;">$<?= number_format($paidRevenue, 2) ?></h3>
-                <p>Paid Revenue (Collected)</p>
+                <h3>$<?= number_format($totalRevenue, 2) ?></h3>
+                <p>Completed Revenue</p>
             </div>
             <div class="stat-card">
-                <h3 style="color: #e67e22;">$<?= number_format($unpaidRevenue, 2) ?></h3>
-                <p>Unpaid / Awaiting Payment</p>
+                <h3><?= $openedCount ?> / <?= $completedCount ?></h3>
+                <p>Opened / Closed Orders</p>
+            </div>
+            <div class="stat-card">
+                <h3>$<?= number_format($pendingRevenue, 2) ?></h3>
+                <p>Active Orders (<?= $stillActiveCount ?> open)</p>
             </div>
             <div class="stat-card">
                 <h3>$<?= number_format($activePayroll, 2) ?></h3>
-                <p>Monthly Base Payroll (Active)</p>
+                <p>Staff Payroll Expenses</p>
             </div>
             <div class="stat-card">
-                <h3>$<?= number_format($avgOrder, 2) ?></h3>
-                <p>Average Check (<?= $completedCount ?> closed)</p>
+                <h3 style="color: <?= $netBalance >= 0 ? '#16a34a' : '#dc2626' ?>;">
+                    $<?= number_format($netBalance, 2) ?>
+                </h3>
+                <p>Net Operating Balance</p>
             </div>
         </div>
 
- <!-- ГРАФІКИ АНАЛІТИКИ -->
+        <!-- 3 Інтерактивні діаграми Chart.js -->
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 24px;">
             <div class="admin-section-box" style="margin-bottom: 0;">
-                <h3>Orders by Status</h3>
-                <div style="max-width: 260px; margin: 10px auto;">
-                    <canvas id="orderStatusChart"></canvas>
+                <h3>Orders Flow: Opened vs Closed</h3>
+                <div style="height: 250px;">
+                    <canvas id="ordersFlowChart"></canvas>
                 </div>
             </div>
 
             <div class="admin-section-box" style="margin-bottom: 0;">
-                <h3>Revenue by Device Type ($)</h3>
-                <div style="height: 250px; display: flex; align-items: center;">
+                <h3>Revenue by Device Category ($)</h3>
+                <div style="height: 250px;">
                     <canvas id="categoryRevenueChart"></canvas>
                 </div>
             </div>
 
             <div class="admin-section-box" style="margin-bottom: 0;">
                 <h3>Engineer Workload (Orders)</h3>
-                <div style="height: 250px; display: flex; align-items: center;">
+                <div style="height: 250px;">
                     <canvas id="engineerWorkloadChart"></canvas>
                 </div>
             </div>
         </div>
 
-        <!-- ЗНЕОСОБЛЕНИЙ ФІНАНСОВИЙ РЕЄСТР ОПЛАТ (ТІЛЬКИ ПЕРЕГЛЯД) -->
+        <!-- Зарплатний реєстр персоналу -->
         <div class="admin-section-box">
-            <h3>Order Financial Registry (Read-Only)</h3>
-            <div class="table-responsive">
-                <table class="admin-table">
-                    <thead>
-                        <tr>
-                            <th>Order ID</th>
-                            <th>Order Date</th>
-                            <th>Client Segment</th>
-                            <th>Order Status</th>
-                            <th>Amount ($)</th>
-                            <th>Payment Status</th>
-                            <th>Payment Method</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php if (count($paymentOrders) > 0): ?>
-                            <?php foreach ($paymentOrders as $po): ?>
-                                <tr>
-                                    <td><strong>#<?= $po['order_id'] ?></strong></td>
-                                    <td><?= date('Y-m-d', strtotime($po['order_date'])) ?></td>
-                                    <td><?= htmlspecialchars($po['client_type']) ?></td>
-                                    <td>
-                                        <span class="status-badge status-<?= htmlspecialchars($po['order_status']) ?>">
-                                            <?= htmlspecialchars(str_replace('_', ' ', $po['order_status'])) ?>
-                                        </span>
-                                    </td>
-                                    <td><strong>$<?= number_format($po['total_cost'], 2) ?></strong></td>
-                                    <td>
-                                        <span class="status-badge <?= $po['payment_status'] === 'Paid' ? 'status-Completed' : 'status-Accepted' ?>">
-                                            <?= htmlspecialchars($po['payment_status']) ?>
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <?= $po['payment_method'] ? htmlspecialchars(str_replace('_', ' ', $po['payment_method'])) : '<span class="sub-text">—</span>' ?>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
-                        <?php else: ?>
-                            <tr>
-                                <td colspan="7" style="text-align: center; color: #837a9c;">No orders found in this period.</td>
-                            </tr>
-                        <?php endif; ?>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <!-- ТОП ПОСЛУГ -->
-        <div class="admin-section-box">
-            <h3>TOP Applied Repair Services</h3>
-            <div class="table-responsive">
-                <table class="admin-table">
-                    <thead>
-                        <tr>
-                            <th>Service Name</th>
-                            <th>Times Applied</th>
-                            <th>Successful</th>
-                            <th>Total Billed ($)</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php if (count($topServices) > 0): ?>
-                            <?php foreach ($topServices as $ts): ?>
-                                <tr>
-                                    <td><strong><?= htmlspecialchars($ts['service_name']) ?></strong></td>
-                                    <td><?= $ts['times_used'] ?></td>
-                                    <td><?= $ts['success_cnt'] ?></td>
-                                    <td><strong>$<?= number_format($ts['total_billed'], 2) ?></strong></td>
-                                </tr>
-                            <?php endforeach; ?>
-                        <?php else: ?>
-                            <tr>
-                                <td colspan="4" style="text-align: center; color: #837a9c;">No applied services recorded in this period.</td>
-                            </tr>
-                        <?php endif; ?>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-         <!-- ДЕТАЛЬНИЙ ЗАРПЛАТНИЙ РЕЄСТР ПРАЦІВНИКІВ -->
-        <div class="admin-section-box">
-            <h3>Staff Payroll & Performance Ledger</h3>
+            <h3>Staff Payroll & Performance Ledger (<?= htmlspecialchars($monthLabel) ?>)</h3>
             <div class="table-responsive">
                 <table class="admin-table">
                     <thead>
@@ -348,51 +422,90 @@ $paymentOrders = $payOrdersStmt->fetchAll();
                             <th>Category / Position</th>
                             <th>Work Status</th>
                             <th>Base Salary ($)</th>
-                            <th>Closed Orders</th>
-                            <th>5% Repair Bonus ($)</th>
+                            <th>Commission Rate</th>
+                            <th>Calculation Base</th>
+                            <th>Commission Earned ($)</th>
                             <th>Total Payout ($)</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php
-                        $totalBaseSum = 0;
-                        $totalBonusSum = 0;
+                        $totalBaseSum   = 0;
+                        $totalCommSum   = 0;
                         $totalPayoutSum = 0;
                         ?>
                         <?php foreach ($staffLedger as $st): ?>
                             <?php
-                            $baseSal = (float)$st['base_salary'];
-                            $bonus   = ($st['staff_type'] === 'Engineer') ? round((float)$st['earned_total'] * 0.05, 2) : 0.0;
-                            $payout  = ($st['work_status'] === 'Active') ? ($baseSal + $bonus) : 0.0;
+                            $isActive = ($st['work_status'] === 'Active');
+                            $rawBase  = (float)$st['base_salary'] * $monthsCount;
+                            $baseSal  = $isActive ? $rawBase : round($rawBase * 0.50, 2);
+                            $isEng    = ($st['staff_type'] === 'Engineer');
+                            $isOp     = ($st['staff_type'] === 'Operator');
 
-                            if ($st['work_status'] === 'Active') {
-                                $totalBaseSum   += $baseSal;
-                                $totalBonusSum  += $bonus;
-                                $totalPayoutSum += $payout;
+                            $comm = 0.0;
+                            if ($isActive && $isEng) {
+                                $comm = round((float)$st['earned_total'] * $engineerCommRate, 2);
+                            } elseif ($isActive && $isOp) {
+                                $comm = round($totalRevenue * $operatorRateEach, 2);
                             }
+                            $payout = $baseSal + $comm;
+
+                            $totalBaseSum   += $baseSal;
+                            $totalCommSum   += $comm;
+                            $totalPayoutSum += $payout;
                             ?>
                             <tr>
                                 <td><strong>#<?= $st['employee_id'] ?></strong></td>
                                 <td><strong><?= htmlspecialchars($st['full_name']) ?></strong></td>
-                                <td><?= htmlspecialchars($st['staff_type']) ?> <br><small class="sub-text"><?= htmlspecialchars($st['position']) ?></small></td>
                                 <td>
-                                    <span class="status-badge <?= $st['work_status'] === 'Active' ? 'status-Ready' : 'status-Accepted' ?>">
+                                    <?= htmlspecialchars($st['staff_type']) ?><br>
+                                    <small class="sub-text"><?= htmlspecialchars($st['position']) ?></small>
+                                </td>
+                                <td>
+                                    <span class="status-badge <?= $isActive ? 'status-Ready' : 'status-Accepted' ?>">
                                         <?= htmlspecialchars(str_replace('_', ' ', $st['work_status'])) ?>
                                     </span>
                                 </td>
-                                <td>$<?= number_format($baseSal, 2) ?></td>
-                                <td><?= $st['staff_type'] === 'Engineer' ? $st['completed_orders'] . ' ($' . number_format($st['earned_total'], 2) . ')' : '-' ?></td>
-                                <td>$<?= number_format($bonus, 2) ?></td>
+                                <td>
+                                    $<?= number_format($baseSal, 2) ?>
+                                    <?php if (!$isActive): ?>
+                                        <br><small class="sub-text">(50% leave pay)</small>
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <?php if ($isEng): ?>
+                                        20.0%
+                                    <?php elseif ($isOp): ?>
+                                        <?= number_format($operatorRateEach * 100, 1) ?>% (3% dept)
+                                    <?php else: ?>
+                                        Fixed Salary
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <?php if (!$isActive): ?>
+                                        <span class="sub-text">On Leave (No orders)</span>
+                                    <?php elseif ($isEng): ?>
+                                        <?= $st['completed_orders'] ?> closed orders ($<?= number_format($st['earned_total'], 2) ?>)
+                                    <?php elseif ($isOp): ?>
+                                        Monthly revenue ($<?= number_format($totalRevenue, 2) ?>)
+                                    <?php else: ?>
+                                        <span class="sub-text">Monthly Fixed Rate</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td style="color: <?= $comm > 0 ? '#16a34a' : '#837a9c' ?>;">
+                                    <strong>+$<?= number_format($comm, 2) ?></strong>
+                                </td>
                                 <td><strong>$<?= number_format($payout, 2) ?></strong></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>
                     <tfoot>
                         <tr style="background-color: #f4f2ff; font-weight: 700;">
-                            <td colspan="4" style="text-align: right;">Total Active Payroll Summary:</td>
+                            <td colspan="4" style="text-align: right;">Total Payroll Summary (<?= htmlspecialchars($monthLabel) ?>):</td>
                             <td>$<?= number_format($totalBaseSum, 2) ?></td>
                             <td>-</td>
-                            <td>$<?= number_format($totalBonusSum, 2) ?></td>
+                            <td>-</td>
+                            <td style="color: #16a34a;">+$<?= number_format($totalCommSum, 2) ?></td>
                             <td style="color: #705DFB; font-size: 15px;">$<?= number_format($totalPayoutSum, 2) ?></td>
                         </tr>
                     </tfoot>
@@ -400,6 +513,125 @@ $paymentOrders = $payOrdersStmt->fetchAll();
             </div>
         </div>
 
+        <!-- Категорії техніки та часті несправності -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 20px; margin-bottom: 24px;">
+            <div class="admin-section-box" style="margin-bottom: 0;">
+                <h3>Revenue by Device Category</h3>
+                <div class="table-responsive">
+                    <table class="admin-table">
+                        <thead>
+                            <tr>
+                                <th>Device Category</th>
+                                <th>Closed Orders</th>
+                                <th>Completed Revenue ($)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($byCategory as $cat): ?>
+                                <tr>
+                                    <td><strong><?= htmlspecialchars($cat['device_kind']) ?></strong></td>
+                                    <td><?= $cat['orders_count'] ?></td>
+                                    <td><strong>$<?= number_format($cat['category_sum'], 2) ?></strong></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="admin-section-box" style="margin-bottom: 0;">
+                <h3>Detected Issues Statistics</h3>
+                <div class="table-responsive">
+                    <table class="admin-table">
+                        <thead>
+                            <tr>
+                                <th>Issue Category</th>
+                                <th>Total Recorded</th>
+                                <th>Resolved</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($byIssueType as $it): ?>
+                                <tr>
+                                    <td><strong><?= htmlspecialchars($it['type_name']) ?></strong></td>
+                                    <td><?= $it['issues_count'] ?></td>
+                                    <td><?= $it['resolved_count'] ?></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- ТОП послуг -->
+        <?php if (count($topServices) > 0): ?>
+        <div class="admin-section-box">
+            <h3>Top Applied Repair Services</h3>
+            <div class="table-responsive">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Service Name</th>
+                            <th>Times Applied</th>
+                            <th>Completed Successfully</th>
+                            <th>Generated Revenue ($)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($topServices as $ts): ?>
+                            <tr>
+                                <td><strong><?= htmlspecialchars($ts['service_name']) ?></strong></td>
+                                <td><?= $ts['times_applied'] ?></td>
+                                <td><?= $ts['success_count'] ?></td>
+                                <td><strong>$<?= number_format($ts['total_generated'], 2) ?></strong></td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <?php endif; ?>
+
+        <!-- Закриті замовлення -->
+        <div class="admin-section-box">
+            <h3>Completed Orders (<?= htmlspecialchars($monthLabel) ?>)</h3>
+            <div class="table-responsive">
+                <table class="admin-table">
+                    <thead>
+                        <th>ID</th>
+                        <th>Segment</th>
+                        <th>Device</th>
+                        <th>Initial Service</th>
+                        <th>Engineer</th>
+                        <th>Opened / Closed</th>
+                        <th>Total ($)</th>
+                    </thead>
+                    <tbody>
+                        <?php if (count($completedOrders) > 0): ?>
+                            <?php foreach ($completedOrders as $co): ?>
+                                <tr>
+                                    <td><strong>#<?= $co['order_id'] ?></strong></td>
+                                    <td><?= htmlspecialchars($co['client_type']) ?></td>
+                                    <td><?= htmlspecialchars($co['brand'] . ' ' . $co['model']) ?></td>
+                                    <td><?= htmlspecialchars($co['service_name'] ?? 'Diagnostics') ?></td>
+                                    <td><?= htmlspecialchars($co['engineer_name'] ?? '-') ?></td>
+                                    <td>
+                                        <small class="sub-text">In: <?= date('Y-m-d', strtotime($co['order_date'])) ?></small><br>
+                                        <strong>Out: <?= $co['completion_date'] ? date('Y-m-d', strtotime($co['completion_date'])) : '-' ?></strong>
+                                    </td>
+                                    <td><strong>$<?= number_format($co['total_cost'], 2) ?></strong></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        <?php else: ?>
+                            <tr>
+                                <td colspan="8" style="text-align: center; color: #837a9c;">No completed orders found for this period.</td>
+                            </tr>
+                        <?php endif; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
     </div>
 
     <footer class="admin-footer">
@@ -409,20 +641,30 @@ $paymentOrders = $payOrdersStmt->fetchAll();
     </footer>
 
     <script>
-    new Chart(document.getElementById('orderStatusChart'), {
-        type: 'doughnut',
+    new Chart(document.getElementById('ordersFlowChart'), {
+        type: 'bar',
         data: {
-            labels: <?= json_encode($statusLabels) ?>,
-            datasets: [{
-                data: <?= json_encode($statusCounts) ?>,
-                backgroundColor: ['#705DFB', '#9E90FF', '#4BC0C0', '#FFCE56', '#28A745'],
-                borderWidth: 2,
-                borderColor: '#ffffff'
-            }]
+            labels: <?= json_encode($flowLabels) ?>,
+            datasets: [
+                {
+                    label: 'Opened (Accepted)',
+                    data: <?= json_encode($flowOpened) ?>,
+                    backgroundColor: '#9E90FF',
+                    borderRadius: 4
+                },
+                {
+                    label: 'Closed (Completed)',
+                    data: <?= json_encode($flowClosed) ?>,
+                    backgroundColor: '#4BC0C0',
+                    borderRadius: 4
+                }
+            ]
         },
         options: {
             responsive: true,
-            plugins: { legend: { position: 'bottom' } }
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom' } },
+            scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } }
         }
     });
 
@@ -450,19 +692,25 @@ $paymentOrders = $payOrdersStmt->fetchAll();
         data: {
             labels: <?= json_encode($engLabels) ?>,
             datasets: [
-                { label: 'Completed', data: <?= json_encode($engCompleted) ?>, backgroundColor: '#28A745', borderRadius: 4 },
-                { label: 'Active', data: <?= json_encode($engActive) ?>, backgroundColor: '#9E90FF', borderRadius: 4 }
+                {
+                    label: 'Completed',
+                    data: <?= json_encode($engCompleted) ?>,
+                    backgroundColor: '#4BC0C0',
+                    borderRadius: 4
+                },
+                {
+                    label: 'Active',
+                    data: <?= json_encode($engActive) ?>,
+                    backgroundColor: '#9E90FF',
+                    borderRadius: 4
+                }
             ]
         },
         options: {
             indexAxis: 'y',
             responsive: true,
             maintainAspectRatio: false,
-            scales: {
-                x: { stacked: true, beginAtZero: true, ticks: { stepSize: 1 } },
-                y: { stacked: true }
-            },
-            plugins: { legend: { position: 'bottom' } }
+            scales: { x: { beginAtZero: true, ticks: { stepSize: 1 } } }
         }
     });
     </script>

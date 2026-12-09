@@ -6,21 +6,11 @@ require_once '../config/db.php';
 checkAccess(['Superadmin']);
 
 function isStrongPassword(string $password): bool {
-    if (strlen($password) < 8) {
-        return false;
-    }
-    if (!preg_match('/[A-Z]/', $password)) {
-        return false;
-    }
-    if (!preg_match('/[a-z]/', $password)) {
-        return false;
-    }
-    if (!preg_match('/[0-9]/', $password)) {
-        return false;
-    }
-    if (!preg_match('/[^A-Za-z0-9]/', $password)) {
-        return false;
-    }
+    if (strlen($password) < 8) return false;
+    if (!preg_match('/[A-Z]/', $password)) return false;
+    if (!preg_match('/[a-z]/', $password)) return false;
+    if (!preg_match('/[0-9]/', $password)) return false;
+    if (!preg_match('/[^A-Za-z0-9]/', $password)) return false;
     return true;
 }
 
@@ -45,7 +35,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_employee'])) {
     $middleName = trim($_POST['middle_name']);
     $staffType  = $_POST['staff_type'];
     $position   = trim($_POST['position']);
-    $salary     = (float)($_POST['salary'] ?? 0);
+    $salary     = max(0, (float)($_POST['salary'] ?? 0));
     $phone      = trim($_POST['phone_number']);
     $workStatus = $_POST['work_status'];
     $birthDate  = $_POST['birth_date'];
@@ -106,7 +96,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_employee'])) {
     $middleName = trim($_POST['middle_name']);
     $staffType  = $_POST['staff_type'];
     $position   = trim($_POST['position']);
-    $salary     = (float)($_POST['salary'] ?? 0);
+    $salary     = max(0, (float)($_POST['salary'] ?? 0));
     $phone      = trim($_POST['phone_number']);
     $workStatus = $_POST['work_status'];
 
@@ -170,7 +160,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_employee'])) {
     exit;
 }
 
-// GET-фільтри та пошук
 $searchQ      = trim($_GET['q'] ?? '');
 $filterStaff  = trim($_GET['staff_type'] ?? '');
 $filterStatus = trim($_GET['work_status'] ?? '');
@@ -198,8 +187,7 @@ if (in_array($filterStatus, ['Active', 'On_Leave', 'Sick_Leave'], true)) {
 
 $whereSql = count($whereClauses) > 0 ? 'WHERE ' . implode(' AND ', $whereClauses) : '';
 
-// Пагінація (по 5 записів)
-$perPage = 5;
+$perPage = 10;
 $page = max(1, (int)($_GET['page'] ?? 1));
 
 $countStmt = $pdo->prepare("
@@ -232,7 +220,6 @@ $empStmt->bindValue(':offset', $offset, PDO::PARAM_INT);
 $empStmt->execute();
 $employees = $empStmt->fetchAll();
 
-// Дані для модального вікна Details
 $viewEmp = null;
 if (isset($_GET['view_id'])) {
     $viewId = (int)$_GET['view_id'];
@@ -246,7 +233,6 @@ if (isset($_GET['view_id'])) {
     $viewEmp = $stmt->fetch();
 }
 
-// Дані для модального вікна Edit
 $editEmp = null;
 if (isset($_GET['edit_id'])) {
     $editId = (int)$_GET['edit_id'];
@@ -259,6 +245,13 @@ if (isset($_GET['edit_id'])) {
     $stmt->execute(['id' => $editId]);
     $editEmp = $stmt->fetch();
 }
+
+function getBonusLabel(string $staffType): string {
+    if ($staffType === 'Engineer') return '+ 20% closed orders';
+    if ($staffType === 'Operator') return '+ 3% dept revenue';
+    return 'Fixed monthly salary';
+}
+
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -274,11 +267,10 @@ if (isset($_GET['edit_id'])) {
     <?php include '../includes/admin_header.php'; ?>
 
     <h1 class="page-title">Staff Directory</h1>
-    <p class="page-subtitle">Manage employees, positions, work statuses, and system login accounts</p>
+    <p class="page-subtitle">Manage employees, base salaries, bonus structures, work statuses, and system login accounts</p>
 
     <?php renderFlash(); ?>
 
-    <!-- 1. БЛОК ФІЛЬТРІВ -->
     <div class="admin-section-box">
         <h3>Filter Staff</h3>
         <form action="employees.php" method="GET" id="filterForm">
@@ -329,6 +321,7 @@ if (isset($_GET['edit_id'])) {
                         <th>Full Name</th>
                         <th>Category</th>
                         <th>Position</th>
+                        <th>Compensation Plan</th>
                         <th>Status</th>
                         <th>Actions</th>
                     </tr>
@@ -341,6 +334,10 @@ if (isset($_GET['edit_id'])) {
                                 <td><?= htmlspecialchars($emp['first_name'] . ' ' . $emp['last_name']) ?></td>
                                 <td><?= htmlspecialchars($emp['staff_type']) ?></td>
                                 <td><?= htmlspecialchars($emp['position']) ?></td>
+                                <td>
+                                    <strong>$<?= number_format((float)($emp['salary'] ?? 0), 2) ?></strong><br>
+                                    <small class="sub-text"><?= getBonusLabel($emp['staff_type']) ?></small>
+                                </td>
                                 <td>
                                     <span class="status-badge <?= $emp['work_status'] === 'Active' ? 'status-Ready' : 'status-Accepted' ?>">
                                         <?= htmlspecialchars(str_replace('_', ' ', $emp['work_status'])) ?>
@@ -356,17 +353,15 @@ if (isset($_GET['edit_id'])) {
                         <?php endforeach; ?>
                     <?php else: ?>
                         <tr>
-                            <td colspan="6" style="text-align: center; color: #837a9c;">No employees match your criteria.</td>
+                            <td colspan="7" style="text-align: center; color: #837a9c;">No employees match your criteria.</td>
                         </tr>
                     <?php endif; ?>
                 </tbody>
             </table>
         </div>
         <?php renderPagination($page, $totalPages, $_GET); ?>
-    
     </div>
 
-    <!-- ФОРМА ДОДАВАННЯ НОВОГО ПРАЦІВНИКА -->
     <div class="admin-section-box">
         <h3>Add New Employee</h3>
         <form action="employees.php" method="POST" id="addEmployeeForm">
@@ -386,20 +381,20 @@ if (isset($_GET['edit_id'])) {
                 <div class="form-group">
                     <label>Staff Category</label>
                     <select name="staff_type" required>
-                        <option value="Engineer">Engineer</option>
-                        <option value="Operator">Operator</option>
-                        <option value="Accountant">Accountant</option>
-                        <option value="Admin">Admin</option>
-                        <option value="Support">Support</option>
+                        <option value="Engineer">Engineer ($500 + 20%)</option>
+                        <option value="Operator">Operator ($650 + 3% dept)</option>
+                        <option value="Accountant">Accountant ($1000)</option>
+                        <option value="Admin">Admin ($950)</option>
+                        <option value="Support">Support ($450)</option>
                     </select>
                 </div>
                 <div class="form-group">
                     <label>Position</label>
-                    <input type="text" name="position" required placeholder="e.g. Hardware Technician">
+                    <input type="text" name="position" required placeholder="e.g. Universal Service Engineer">
                 </div>
                 <div class="form-group">
-                    <label>Monthly Salary ($)</label>
-                    <input type="number" step="0.01" min="0" name="salary" required placeholder="e.g. 1200.00">
+                    <label>Base Salary ($)</label>
+                    <input type="number" step="0.01" min="0" name="salary" required placeholder="e.g. 500.00">
                 </div>
                 <div class="form-group">
                     <label>Phone Number</label>
@@ -453,7 +448,6 @@ if (isset($_GET['edit_id'])) {
     </div>
 </div>
 
-<!-- МОДАЛЬНЕ ВІКНО DETAILS -->
 <?php if ($viewEmp): ?>
     <div class="modal-overlay active">
         <div class="modal-content" style="max-width: 560px;">
@@ -472,8 +466,9 @@ if (isset($_GET['edit_id'])) {
                         <strong><?= htmlspecialchars($viewEmp['staff_type']) ?></strong> — <?= htmlspecialchars($viewEmp['position']) ?>
                     </div>
                     <div>
-                        <small style="color: #837a9c; display: block;">Monthly Salary</small>
-                        <strong style="color: #28a745; font-size: 16px;">$<?= number_format((float)($viewEmp['salary'] ?? 0), 2) ?></strong>
+                        <small style="color: #837a9c; display: block;">Compensation Plan</small>
+                        <strong style="color: #16a34a; font-size: 16px;">$<?= number_format((float)($viewEmp['salary'] ?? 0), 2) ?>/mo</strong>
+                        <small class="sub-text" style="display:block;"><?= getBonusLabel($viewEmp['staff_type']) ?></small>
                     </div>
                     <div>
                         <small style="color: #837a9c; display: block;">Work Status</small>
@@ -512,7 +507,6 @@ if (isset($_GET['edit_id'])) {
     </div>
 <?php endif; ?>
 
-<!-- МОДАЛЬНЕ ВІКНО EDIT -->
 <?php if ($editEmp): ?>
     <div class="modal-overlay active">
         <div class="modal-content" style="max-width: 620px;">
@@ -550,7 +544,7 @@ if (isset($_GET['edit_id'])) {
                         <input type="text" name="position" value="<?= htmlspecialchars($editEmp['position']) ?>" required>
                     </div>
                     <div class="form-group">
-                        <label>Monthly Salary ($)</label>
+                        <label>Base Salary ($)</label>
                         <input type="number" step="0.01" min="0" name="salary" value="<?= htmlspecialchars($editEmp['salary'] ?? '0.00') ?>" required>
                     </div>
                     <div class="form-group">
@@ -618,7 +612,6 @@ if (isset($_GET['edit_id'])) {
 </footer>
 
 <script>
-// 1. Миттєвий пошук без перезавантаження сторінки (AJAX fetch)
 const searchInput = document.getElementById('liveSearchInput');
 const clearBtn = document.getElementById('clearSearchBtn');
 const resultsContainer = document.getElementById('staffResultsContainer');
@@ -630,9 +623,7 @@ let activeController = null;
 let debounceTimer = null;
 
 function fetchStaffResults(queryVal) {
-    if (activeController) {
-        activeController.abort();
-    }
+    if (activeController) activeController.abort();
     activeController = new AbortController();
 
     const staffVal = filterStaffSelect ? filterStaffSelect.value : '';
@@ -655,24 +646,16 @@ function fetchStaffResults(queryVal) {
             const parser = new DOMParser();
             const doc = parser.parseFromString(html, 'text/html');
             const newBox = doc.getElementById('staffResultsContainer');
-            if (newBox && resultsContainer) {
-                resultsContainer.innerHTML = newBox.innerHTML;
-            }
+            if (newBox && resultsContainer) resultsContainer.innerHTML = newBox.innerHTML;
         })
-        .catch(err => {
-            if (err.name !== 'AbortError') {
-                console.error(err);
-            }
-        });
+        .catch(err => { if (err.name !== 'AbortError') console.error(err); });
 }
 
 if (searchInput) {
     searchInput.addEventListener('input', function () {
         clearTimeout(debounceTimer);
         const val = searchInput.value;
-        debounceTimer = setTimeout(() => {
-            fetchStaffResults(val);
-        }, 200);
+        debounceTimer = setTimeout(() => fetchStaffResults(val), 200);
     });
 }
 
@@ -684,13 +667,8 @@ if (clearBtn && searchInput) {
     });
 }
 
-// 2. Перевірка надійності пароля на клієнті
 function checkPasswordStrength(pwd) {
-    return pwd.length >= 8 &&
-        /[A-Z]/.test(pwd) &&
-        /[a-z]/.test(pwd) &&
-        /[0-9]/.test(pwd) &&
-        /[^A-Za-z0-9]/.test(pwd);
+    return pwd.length >= 8 && /[A-Z]/.test(pwd) && /[a-z]/.test(pwd) && /[0-9]/.test(pwd) && /[^A-Za-z0-9]/.test(pwd);
 }
 
 function attachPasswordValidator(inputId, hintId, formId) {

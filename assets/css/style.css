@@ -849,3 +849,125 @@ footer {
         flex-direction: column;
     }
 }
+
+/* Status Tracker Card & Stages */
+.track-box {
+    max-width: 600px;
+}
+
+.track-title {
+    color: #705DFB;
+    margin-bottom: 6px;
+}
+
+.track-subtitle {
+    color: #635c80;
+    font-size: 13.5px;
+}
+
+.track-error-box {
+    background-color: #ffebee;
+    border: 1px solid #ffcdd2;
+    border-radius: 14px;
+    padding: 20px 26px;
+    max-width: 600px;
+    margin: 0 auto 30px auto;
+    text-align: center;
+    color: #c62828;
+    font-size: 14px;
+}
+
+.track-result-box {
+    max-width: 600px;
+    margin: 0 auto 24px auto;
+}
+
+.track-result-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+
+.track-result-header h3 {
+    color: #705DFB;
+    font-size: 20px;
+    margin: 0;
+}
+
+.deadline-ok {
+    color: #2e7d32;
+}
+
+.deadline-delayed {
+    color: #c62828;
+}
+
+.track-services-box {
+    background-color: #F8F7FF;
+    border: 1px solid #e3deff;
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin: 18px 0;
+}
+
+.track-services-title {
+    font-size: 12px;
+    text-transform: uppercase;
+    color: #705DFB;
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+
+.track-service-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: 13.5px;
+    color: #2b2640;
+    margin-bottom: 5px;
+}
+
+.track-service-row:last-child {
+    margin-bottom: 0;
+}
+
+.track-service-status {
+    font-size: 12px;
+    color: #837a9c;
+}
+
+.track-divider {
+    border: 0;
+    border-top: 1px solid #e3deff;
+    margin: 18px 0;
+}
+
+.track-result-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.track-meta-text {
+    color: #837a9c;
+    font-size: 13.5px;
+}
+
+.track-total-price {
+    font-size: 22px;
+    font-weight: 700;
+    color: #705DFB;
+    font-family: 'Aldrich', sans-serif;
+}
+
+.footer-hours-title {
+    margin-top: 15px;
+    font-weight: 600;
+    color: #ffffff;
+}

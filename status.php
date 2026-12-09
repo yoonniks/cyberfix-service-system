@@ -1,38 +1,86 @@
 <?php
 require_once 'config/db.php';
 
-$order = null;
-$error = null;
+$searchQuery = trim($_GET['q'] ?? $_GET['order_id'] ?? '');
+$ordersList = [];
+$errorMsg = '';
 
-if (isset($_GET['order_id']) && !empty($_GET['order_id'])) {
-    $orderId = (int)$_GET['order_id'];
+if ($searchQuery !== '') {
+    if (ctype_digit($searchQuery)) {
+        $stmt = $pdo->prepare("
+            SELECT 
+                o.order_id,
+                o.order_date,
+                o.deadline,
+                o.order_status,
+                o.payment_status,
+                o.estimated_hours,
+                o.total_cost,
+                d.brand,
+                d.model,
+                s.service_name AS initial_service,
+                CONCAT(e.first_name, ' ', e.last_name) AS engineer_name
+            FROM Orders o
+            JOIN Devices d ON o.device_id = d.device_id
+            LEFT JOIN Services s ON o.initial_service_id = s.service_id
+            LEFT JOIN Employees e ON o.lead_employee_id = e.employee_id
+            WHERE o.order_id = :oid
+              AND o.order_status != 'Completed'
+        ");
+        $stmt->execute(['oid' => (int)$searchQuery]);
+        $ordersList = $stmt->fetchAll();
+    } else {
+        $cleanPhone = preg_replace('/[^0-9]/', '', $searchQuery);
+        if (strlen($cleanPhone) >= 7) {
+            $stmtPhone = $pdo->prepare("
+                SELECT 
+                    o.order_id,
+                    o.order_date,
+                    o.deadline,
+                    o.order_status,
+                    o.payment_status,
+                    o.estimated_hours,
+                    o.total_cost,
+                    d.brand,
+                    d.model,
+                    s.service_name AS initial_service,
+                    CONCAT(e.first_name, ' ', e.last_name) AS engineer_name
+                FROM Orders o
+                JOIN Clients c ON o.client_id = c.client_id
+                JOIN Devices d ON o.device_id = d.device_id
+                LEFT JOIN Services s ON o.initial_service_id = s.service_id
+                LEFT JOIN Employees e ON o.lead_employee_id = e.employee_id
+                WHERE REPLACE(REPLACE(REPLACE(REPLACE(c.phone_number, ' ', ''), '-', ''), '(', ''), ')', '') LIKE :phone
+                  AND o.order_status != 'Completed'
+                ORDER BY o.order_date DESC, o.order_id ASC
+                LIMIT 10
+            ");
+            $stmtPhone->execute(['phone' => '%' . $cleanPhone]);
+            $ordersList = $stmtPhone->fetchAll();
+        }
+    }
 
-    $stmt = $pdo->prepare("
-        SELECT 
-            o.order_id,
-            o.order_date,
-            o.order_status,
-            o.estimated_hours,
-            o.total_cost,
-            d.brand,
-            d.model,
-            d.serial_number,
-            CONCAT(e.first_name, ' ', e.last_name) AS engineer_name,
-            s.service_name AS initial_service
-        FROM Orders o
-        JOIN Devices d ON o.device_id = d.device_id
-        LEFT JOIN Employees e ON o.lead_employee_id = e.employee_id
-        LEFT JOIN Services s ON o.initial_service_id = s.service_id
-        WHERE o.order_id = :order_id
-    ");
-
-    $stmt->execute(['order_id' => $orderId]);
-    $order = $stmt->fetch();
-
-    if (!$order) {
-        $error = "Order #{$orderId} was not found. Please check your ID and try again.";
+    if (empty($ordersList)) {
+        $errorMsg = 'No active repair orders found for "' . htmlspecialchars($searchQuery) . '". Completed orders are archived and no longer shown here.';
     }
 }
+
+$appStmt = $pdo->prepare("
+    SELECT s.service_name, a.result_status
+    FROM Applied_Services a
+    JOIN Services s ON a.service_id = s.service_id
+    WHERE a.order_id = :oid
+      AND a.result_status != 'Failed_Needs_Another_Service'
+    ORDER BY a.start_date ASC
+");
+
+$stages = [
+    'Accepted'    => 'Accepted',
+    'Diagnostics' => 'Diagnostics',
+    'In_Progress' => 'In Progress',
+    'Ready'       => 'Ready'
+];
+$stageKeys = array_keys($stages);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -40,11 +88,11 @@ if (isset($_GET['order_id']) && !empty($_GET['order_id'])) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CyberFix - Check Order Status</title>
-    <link rel="stylesheet" href="assets/css/style.css?v=2">
+    <link rel="stylesheet" href="assets/css/style.css?v=5">
     <link rel="icon" type="image/png" href="assets/img/logo.png">
 </head>
 <body>
-     <div class="site-header">
+    <div class="site-header">
         <header>
             <a href="index.php" class="logo">
                 <img src="assets/img/logo.png" alt="CyberFix Logo">
@@ -63,42 +111,111 @@ if (isset($_GET['order_id']) && !empty($_GET['order_id'])) {
         </header>
     </div>
 
-    <div class="container" style="min-height: 70vh;">
+    <div class="container min-page-height">
         <div class="track-box">
-            <h2 style="color: #705DFB; margin-bottom: 6px;">Track Your Repair Status</h2>
-            <p style="color: #635c80; font-size: 13.5px;">Enter your order ID below to check live status from CyberFix database.</p>
+            <h2 class="track-title">Track Your Repair Status</h2>
+            <p class="track-subtitle">Enter your Order ID or Phone Number to check live status of your active repairs.</p>
             
             <form action="status.php" method="GET" class="track-form">
-                <input type="number" name="order_id" placeholder="Enter Order ID (e.g. 1, 4, 5)" value="<?= isset($_GET['order_id']) ? htmlspecialchars($_GET['order_id']) : '' ?>" required>
+                <input type="text" name="q" placeholder="Enter Order ID or Phone Number..." value="<?= htmlspecialchars($searchQuery) ?>" required>
                 <button type="submit" class="btn-primary">Search</button>
             </form>
         </div>
 
-        <?php if ($error): ?>
-            <div class="sub-card" style="max-width: 550px; margin: 0 auto; border-color: #ffcdd2; background-color: #ffebee;">
-                <p style="color: #c62828; margin: 0; min-height: auto;"><?= htmlspecialchars($error) ?></p>
+        <?php if ($errorMsg): ?>
+            <div class="track-error-box">
+                <?= $errorMsg ?>
             </div>
         <?php endif; ?>
 
-        <?php if ($order): ?>
-            <div class="sub-card" style="max-width: 550px; margin: 0 auto; text-align: left; padding: 30px;">
-                <h3 style="margin-bottom: 18px;">Order #<?= htmlspecialchars($order['order_id']) ?> Details</h3>
-                <p style="min-height: auto; margin-bottom: 8px;"><strong>Device:</strong> <?= htmlspecialchars($order['brand'] . ' ' . $order['model']) ?></p>
-                <p style="min-height: auto; margin-bottom: 8px;"><strong>Service:</strong> <?= htmlspecialchars($order['initial_service'] ?? 'General Diagnostic') ?></p>
-                <p style="min-height: auto; margin-bottom: 8px;"><strong>Lead Engineer:</strong> <?= htmlspecialchars($order['engineer_name'] ?? 'Assigned Soon') ?></p>
-                <p style="min-height: auto; margin-bottom: 12px;"><strong>Order Date:</strong> <?= htmlspecialchars($order['order_date']) ?></p>
-                <p style="min-height: auto; margin-bottom: 14px;"><strong>Status:</strong> 
-                    <span class="status-badge status-<?= htmlspecialchars($order['order_status']) ?>">
-                        <?= htmlspecialchars(str_replace('_', ' ', $order['order_status'])) ?>
+        <?php foreach ($ordersList as $ord): ?>
+            <?php
+            $appStmt->execute(['oid' => $ord['order_id']]);
+            $appliedServices = $appStmt->fetchAll();
+            $currentStageIdx = array_search($ord['order_status'], $stageKeys, true);
+            $isOverdue = (!empty($ord['deadline']) && strtotime($ord['deadline']) < time() && $ord['order_status'] !== 'Ready');
+            ?>
+            <div class="track-result-box">
+                <div class="track-result-header">
+                    <h3>Order #<?= (int)$ord['order_id'] ?></h3>
+                    <span class="status-badge status-<?= htmlspecialchars($ord['order_status']) ?>">
+                        <?= htmlspecialchars(str_replace('_', ' ', $ord['order_status'])) ?>
                     </span>
-                </p>
-                <hr style="border: 0; border-top: 1px solid #e3deff; margin: 16px 0;">
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <span style="color: #837a9c; font-size: 13.5px;">Estimated time: <?= htmlspecialchars($order['estimated_hours']) ?> hrs</span>
-                    <span class="sub-price" style="font-size: 22px;">$<?= number_format($order['total_cost'], 2) ?></span>
+                </div>
+
+                <div class="status-timeline">
+                    <?php $stepNum = 1; ?>
+                    <?php foreach ($stages as $stKey => $stLabel): ?>
+                        <?php
+                        $idx = array_search($stKey, $stageKeys, true);
+                        $stepClass = '';
+                        if ($currentStageIdx !== false) {
+                            if ($idx < $currentStageIdx) {
+                                $stepClass = 'completed';
+                            } elseif ($idx === $currentStageIdx) {
+                                $stepClass = 'active';
+                            }
+                        }
+                        ?>
+                        <div class="timeline-step <?= $stepClass ?>">
+                            <div class="timeline-icon"><?= $stepNum++ ?></div>
+                            <span class="timeline-title"><?= htmlspecialchars($stLabel) ?></span>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+
+                <div class="info-grid">
+                    <div class="info-item">
+                        <span class="info-label">Device</span>
+                        <span class="info-value"><?= htmlspecialchars($ord['brand'] . ' ' . $ord['model']) ?></span>
+                    </div>
+                    <div class="info-item">
+                        <span class="info-label">Lead Engineer</span>
+                        <span class="info-value"><?= htmlspecialchars($ord['engineer_name'] ?? 'Assigned Soon') ?></span>
+                    </div>
+                    <div class="info-item">
+                        <span class="info-label">Accepted Date</span>
+                        <span class="info-value"><?= date('d M Y, H:i', strtotime($ord['order_date'])) ?></span>
+                    </div>
+                    <div class="info-item">
+                        <span class="info-label">Estimated Deadline</span>
+                        <?php if (!empty($ord['deadline'])): ?>
+                            <span class="info-value <?= $isOverdue ? 'deadline-delayed' : 'deadline-ok' ?>">
+                                <?= date('d M Y, H:i', strtotime($ord['deadline'])) ?>
+                                <?= $ord['order_status'] === 'Ready' ? '(Ready for Pickup)' : ($isOverdue ? '(Updated schedule)' : '') ?>
+                            </span>
+                        <?php else: ?>
+                            <span class="info-value">To be confirmed</span>
+                        <?php endif; ?>
+                    </div>
+                </div>
+
+                <div class="track-services-box">
+                    <div class="track-services-title">Work &amp; Services Scope</div>
+                    <?php if (count($appliedServices) > 0): ?>
+                        <?php foreach ($appliedServices as $srv): ?>
+                            <div class="track-service-row">
+                                <span>• <?= htmlspecialchars($srv['service_name']) ?></span>
+                                <span class="track-service-status"><?= htmlspecialchars(str_replace('_', ' ', $srv['result_status'])) ?></span>
+                            </div>
+                        <?php endforeach; ?>
+                    <?php else: ?>
+                        <div class="track-service-row">
+                            <span>• <?= htmlspecialchars($ord['initial_service'] ?? 'General Hardware Diagnostics') ?></span>
+                        </div>
+                    <?php endif; ?>
+                </div>
+
+                <hr class="track-divider">
+
+                <div class="track-result-footer">
+                    <span class="track-meta-text">
+                        Est. work time: <?= htmlspecialchars((string)$ord['estimated_hours']) ?> hrs • Payment: <strong><?= htmlspecialchars($ord['payment_status'] ?? 'Unpaid') ?></strong>
+                    </span>
+                    <span class="track-total-price">$<?= number_format((float)$ord['total_cost'], 2) ?></span>
                 </div>
             </div>
-        <?php endif; ?>
+        <?php endforeach; ?>
     </div>
 
     <footer>
@@ -126,14 +243,14 @@ if (isset($_GET['order_id']) && !empty($_GET['order_id'])) {
             <div class="footer-grid">
                 <div class="footer-col">
                     <h4>Quick Links</h4>
-                    <a href="index.php">Services & Prices</a>
+                    <a href="index.php">Services &amp; Prices</a>
                     <a href="status.php">Check Status</a>
                 </div>
                 <div class="footer-col">
                     <h4>Our Services</h4>
-                    <a href="index.php#services-list">PC Cleaning & Dust Protection</a>
-                    <a href="index.php#services-list">Thermal Paste & Liquid Metal Service</a>
-                    <a href="index.php#services-list">Hardware Diagnostics & Tuning</a>
+                    <a href="index.php#services-list">PC Cleaning &amp; Dust Protection</a>
+                    <a href="index.php#services-list">Thermal Paste &amp; Liquid Metal Service</a>
+                    <a href="index.php#services-list">Hardware Diagnostics &amp; Tuning</a>
                     <a href="index.php#services-list">Corporate Office Maintenance</a>
                 </div>
                 <div class="footer-col">
@@ -141,7 +258,7 @@ if (isset($_GET['order_id']) && !empty($_GET['order_id'])) {
                     <p>+380 97 123 4567</p>
                     <p>support@cyberfix.com</p>
                     <p>12 Main Street, Lviv, Ukraine</p>
-                    <p style="margin-top: 15px; font-weight: 600; color: #ffffff;">Working Hours</p>
+                    <p class="footer-hours-title">Working Hours</p>
                     <p>Mon-Fri 09:00 - 20:00</p>
                     <p>Sat 10:00 - 18:00</p>
                 </div>

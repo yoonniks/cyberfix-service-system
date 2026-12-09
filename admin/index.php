@@ -16,9 +16,50 @@ $currentRole = strtolower(trim($_SESSION['admin_role'] ?? ''));
 $isSuperadmin = ($currentRole === 'superadmin');
 $canManageOrders = in_array($currentRole, ['superadmin', 'operator'], true);
 
+const MAX_ACTIVE_ORDERS_PER_ENGINEER = 5;
+
+function getEngineerQueueStats(PDO $pdo, int $employeeId, ?int $excludeOrderId = null): array {
+    $sql = "
+        SELECT 
+            COUNT(*) AS active_cnt,
+            COALESCE(SUM(estimated_hours), 0) AS active_hours
+        FROM Orders
+        WHERE lead_employee_id = :eid
+          AND order_status != 'Completed'
+    ";
+    $params = ['eid' => $employeeId];
+    if ($excludeOrderId !== null) {
+        $sql .= " AND order_id != :ex_oid";
+        $params['ex_oid'] = $excludeOrderId;
+    }
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $row = $stmt->fetch();
+    return [
+        'active_cnt'   => (int)($row['active_cnt'] ?? 0),
+        'active_hours' => (float)($row['active_hours'] ?? 0.0),
+    ];
+}
+
+function calculateDeadlineFromQueue(float $queuedHours, float $orderHours): string {
+    $totalHours = max(1.0, $queuedHours + $orderHours);
+    $daysNeeded = max(1, (int)ceil($totalHours / 6.0));
+    return date('Y-m-d 18:00:00', strtotime("+{$daysNeeded} days"));
+}
+
+// 1. СТВОРЕННЯ ЗАМОВЛЕННЯ
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_order'])) {
     if (!$canManageOrders) {
         setFlash('error', 'Access denied: you do not have permission to create orders.');
+        header('Location: index.php');
+        exit;
+    }
+
+    $employeeId = (int)$_POST['lead_employee_id'];
+    $queueStats = getEngineerQueueStats($pdo, $employeeId);
+
+    if ($queueStats['active_cnt'] >= MAX_ACTIVE_ORDERS_PER_ENGINEER) {
+        setFlash('error', 'Selected engineer already has ' . $queueStats['active_cnt'] . '/' . MAX_ACTIVE_ORDERS_PER_ENGINEER . ' active orders! Please choose another available engineer.');
         header('Location: index.php');
         exit;
     }
@@ -35,11 +76,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_order'])) {
         $clientId = (int)$pdo->lastInsertId();
     }
 
-    // Перевірка: вибрано існуючий пристрій чи створюється новий
     $deviceId = !empty($_POST['existing_device_id']) ? (int)$_POST['existing_device_id'] : null;
 
     if ($deviceId) {
-        // Переконуємось, що пристрій дійсно належить цьому клієнту
         $devCheck = $pdo->prepare("SELECT device_id FROM Devices WHERE device_id = :did AND client_id = :cid");
         $devCheck->execute(['did' => $deviceId, 'cid' => $clientId]);
         if (!$devCheck->fetch()) {
@@ -59,14 +98,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_order'])) {
             exit;
         }
 
-        // Перевірка, чи пристрій із таким серійним номером уже зареєстрований
         $snCheck = $pdo->prepare("SELECT device_id, client_id FROM Devices WHERE serial_number = :serial LIMIT 1");
         $snCheck->execute(['serial' => $serial]);
         $existingDev = $snCheck->fetch();
 
         if ($existingDev) {
             if ((int)$existingDev['client_id'] === $clientId) {
-                // Якщо це пристрій цього ж клієнта — просто використовуємо його замість дублювання
                 $deviceId = (int)$existingDev['device_id'];
             } else {
                 setFlash('error', "Device with Serial Number '{$serial}' is already registered to another client!");
@@ -86,21 +123,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_order'])) {
         }
     }
 
-    $serviceId  = !empty($_POST['initial_service_id']) ? (int)$_POST['initial_service_id'] : null;
-    $employeeId = (int)$_POST['lead_employee_id'];
-    $totalCost  = isset($_POST['total_cost']) && $_POST['total_cost'] !== '' ? (float)$_POST['total_cost'] : 10.00;
+    $serviceId = !empty($_POST['initial_service_id']) ? (int)$_POST['initial_service_id'] : null;
+    $totalCost = isset($_POST['total_cost']) && $_POST['total_cost'] !== '' ? (float)$_POST['total_cost'] : 10.00;
 
     $estHours = 1.0;
     if ($serviceId) {
         $sStmt = $pdo->prepare("SELECT estimated_hours FROM Services WHERE service_id = :id");
         $sStmt->execute(['id' => $serviceId]);
         $srv = $sStmt->fetch();
-        if ($srv) { $estHours = (float)$srv['estimated_hours']; }
+        if ($srv) {
+            $estHours = (float)$srv['estimated_hours'];
+        }
     }
 
+    // Розрахунок дедлайну з урахуванням поточної черги майстра
+    $deadline = calculateDeadlineFromQueue($queueStats['active_hours'], $estHours);
+
     $stmtOrder = $pdo->prepare("
-        INSERT INTO Orders (client_id, device_id, initial_service_id, lead_employee_id, order_date, order_status, estimated_hours, total_cost, payment_status, payment_method)
-        VALUES (:client_id, :device_id, :service_id, :employee_id, NOW(), 'Accepted', :hours, :cost, 'Unpaid', NULL)
+        INSERT INTO Orders (client_id, device_id, initial_service_id, lead_employee_id, order_date, order_status, estimated_hours, deadline, total_cost, payment_status, payment_method)
+        VALUES (:client_id, :device_id, :service_id, :employee_id, NOW(), 'Accepted', :hours, :deadline, :cost, 'Unpaid', NULL)
     ");
     $stmtOrder->execute([
         'client_id'   => $clientId,
@@ -108,10 +149,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_order'])) {
         'service_id'  => $serviceId,
         'employee_id' => $employeeId,
         'hours'       => $estHours,
+        'deadline'    => $deadline,
         'cost'        => $totalCost
     ]);
 
-    setFlash('success', 'New order created successfully!');
+    setFlash('success', 'New order created! Estimated deadline: ' . date('Y-m-d H:i', strtotime($deadline)) . '.');
     header('Location: index.php');
     exit;
 }
@@ -120,7 +162,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_order'])) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_order'])) {
     $orderId = (int)$_POST['order_id'];
     $status  = trim($_POST['order_status']);
-    $completionSql = ($status === 'Completed') ? ", completion_date = NOW()" : "";
+
+    $completionSql = ($status === 'Completed')
+        ? ", completion_date = COALESCE(completion_date, NOW())"
+        : ", completion_date = NULL";
 
     if ($currentRole === 'engineer') {
         $stmtUpdate = $pdo->prepare("
@@ -134,11 +179,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_order'])) {
             'order_id' => $orderId
         ]);
     } else {
-        $employeeId    = (int)$_POST['lead_employee_id'];
+        $employeeId = (int)$_POST['lead_employee_id'];
+
+        // Перевірка ліміту активних замовлень, якщо наряд не закривається
+        if ($status !== 'Completed') {
+            $queueStats = getEngineerQueueStats($pdo, $employeeId, $orderId);
+            if ($queueStats['active_cnt'] >= MAX_ACTIVE_ORDERS_PER_ENGINEER) {
+                setFlash('error', 'Cannot assign order: selected engineer already has ' . MAX_ACTIVE_ORDERS_PER_ENGINEER . '/' . MAX_ACTIVE_ORDERS_PER_ENGINEER . ' active orders.');
+                header('Location: index.php');
+                exit;
+            }
+        }
+
         $totalCost     = (float)$_POST['total_cost'];
         $paymentStatus = in_array($_POST['payment_status'] ?? '', ['Unpaid', 'Paid'], true) ? $_POST['payment_status'] : 'Unpaid';
         $rawMethod     = trim($_POST['payment_method'] ?? '');
         $paymentMethod = ($paymentStatus === 'Paid' && in_array($rawMethod, ['Cash', 'Card', 'Bank_Transfer'], true)) ? $rawMethod : null;
+
+        $deadlineInput = trim($_POST['deadline'] ?? '');
+        $deadlineSql   = '';
+        $execParams    = [
+            'status'      => $status,
+            'employee_id' => $employeeId,
+            'cost'        => $totalCost,
+            'pay_status'  => $paymentStatus,
+            'pay_method'  => $paymentMethod,
+            'order_id'    => $orderId
+        ];
+
+        if ($deadlineInput !== '') {
+            $deadlineSql = ", deadline = :deadline";
+            $execParams['deadline'] = date('Y-m-d H:i:s', strtotime($deadlineInput));
+        }
 
         $stmtUpdate = $pdo->prepare("
             UPDATE Orders 
@@ -147,17 +219,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_order'])) {
                 total_cost = :cost,
                 payment_status = :pay_status,
                 payment_method = :pay_method
+                $deadlineSql
                 $completionSql
             WHERE order_id = :order_id
         ");
-        $stmtUpdate->execute([
-            'status'      => $status,
-            'employee_id' => $employeeId,
-            'cost'        => $totalCost,
-            'pay_status'  => $paymentStatus,
-            'pay_method'  => $paymentMethod,
-            'order_id'    => $orderId
-        ]);
+        $stmtUpdate->execute($execParams);
     }
 
     setFlash('success', "Order #{$orderId} updated successfully!");
@@ -200,6 +266,8 @@ $params = [];
 
 if ($filterStatus === 'active_only') {
     $whereClauses[] = "o.order_status != 'Completed'";
+} elseif ($filterStatus === 'overdue_only') {
+    $whereClauses[] = "o.order_status NOT IN ('Ready', 'Completed') AND o.deadline IS NOT NULL AND o.deadline < NOW()";
 } elseif ($filterStatus !== '' && $filterStatus !== 'all') {
     $whereClauses[] = "o.order_status = :status";
     $params['status'] = $filterStatus;
@@ -230,8 +298,7 @@ if ($searchQ !== '') {
 
 $whereSql = count($whereClauses) > 0 ? 'WHERE ' . implode(' AND ', $whereClauses) : '';
 
-// Пагінація (по 5 записів)
-$perPage = 5;
+$perPage = 6;
 $page = max(1, (int)($_GET['page'] ?? 1));
 
 $countStmt = $pdo->prepare("
@@ -263,7 +330,10 @@ $ordersStmt = $pdo->prepare("
         o.lead_employee_id,
         CONCAT(e.first_name, ' ', e.last_name) AS engineer_name,
         o.total_cost,
+        o.estimated_hours,
         o.order_date,
+        o.deadline,
+        o.completion_date,
         s.service_name AS initial_service
     FROM Orders o
     JOIN Clients c ON o.client_id = c.client_id
@@ -272,7 +342,9 @@ $ordersStmt = $pdo->prepare("
     LEFT JOIN Employees e ON o.lead_employee_id = e.employee_id
     LEFT JOIN Services s ON o.initial_service_id = s.service_id
     $whereSql
-    ORDER BY o.order_date DESC
+    ORDER BY 
+        CASE WHEN o.order_status NOT IN ('Ready', 'Completed') AND o.deadline IS NOT NULL AND o.deadline < NOW() THEN 0 ELSE 1 END ASC,
+        o.order_date DESC
     LIMIT :limit OFFSET :offset
 ");
 foreach ($params as $key => $val) {
@@ -283,17 +355,61 @@ $ordersStmt->bindValue(':offset', $offset, PDO::PARAM_INT);
 $ordersStmt->execute();
 $active_orders = $ordersStmt->fetchAll();
 
-// Дані для селектів та JS-автозаповнення
-$clients      = $pdo->query("SELECT client_id, name, phone_number, email FROM Clients ORDER BY name ASC")->fetchAll();
-$allDevices   = $pdo->query("SELECT device_id, client_id, type_id, brand, model, serial_number FROM Devices ORDER BY device_id DESC")->fetchAll();
-$engineers    = $pdo->query("SELECT employee_id, CONCAT(first_name, ' ', last_name) AS full_name FROM Employees WHERE staff_type = 'Engineer' AND work_status = 'Active' ORDER BY first_name ASC")->fetchAll();
+// Дані для селектів із завантаженістю інженерів
+$clients    = $pdo->query("SELECT client_id, name, phone_number, email FROM Clients ORDER BY name ASC")->fetchAll();
+$allDevices = $pdo->query("SELECT device_id, client_id, type_id, brand, model, serial_number FROM Devices ORDER BY device_id DESC")->fetchAll();
+
+$engineers = $pdo->query("
+    SELECT 
+        e.employee_id,
+        CONCAT(e.first_name, ' ', e.last_name) AS full_name,
+        COUNT(o.order_id) AS active_cnt,
+        COALESCE(SUM(o.estimated_hours), 0) AS queued_hours
+    FROM Employees e
+    LEFT JOIN Orders o ON e.employee_id = o.lead_employee_id AND o.order_status != 'Completed'
+    WHERE e.staff_type = 'Engineer' AND e.work_status = 'Active'
+    GROUP BY e.employee_id
+    ORDER BY active_cnt ASC, queued_hours ASC, e.first_name ASC
+")->fetchAll();
+
 $allEngineers = $pdo->query("SELECT employee_id, CONCAT(first_name, ' ', last_name) AS full_name FROM Employees WHERE staff_type = 'Engineer' ORDER BY first_name ASC")->fetchAll();
-$services     = $pdo->query("SELECT service_id, service_name, base_price FROM Services ORDER BY service_name ASC")->fetchAll();
+$services     = $pdo->query("SELECT service_id, service_name, base_price, estimated_hours FROM Services ORDER BY service_name ASC")->fetchAll();
 $devTypes     = $pdo->query("SELECT type_id, CONCAT(device_kind, ' (', service_category, ')') AS category_info FROM Device_Types")->fetchAll();
 
-$total_active = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_status != 'Completed'")->fetch()['cnt'];
-$in_progress  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_status = 'In_Progress'")->fetch()['cnt'];
-$ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_status = 'Ready'")->fetch()['cnt'];
+$total_active  = (int)$pdo->query("SELECT COUNT(*) FROM Orders WHERE order_status != 'Completed'")->fetchColumn();
+$in_progress   = (int)$pdo->query("SELECT COUNT(*) FROM Orders WHERE order_status = 'In_Progress'")->fetchColumn();
+$ready_count   = (int)$pdo->query("SELECT COUNT(*) FROM Orders WHERE order_status = 'Ready'")->fetchColumn();
+$overdue_count = (int)$pdo->query("SELECT COUNT(*) FROM Orders WHERE order_status NOT IN ('Ready', 'Completed') AND deadline IS NOT NULL AND deadline < NOW()")->fetchColumn();
+
+function renderDeadlineBadge(array $row): string {
+    if (empty($row['deadline'])) {
+        return '<span class="sub-text">No deadline</span>';
+    }
+    $dlTs = strtotime($row['deadline']);
+    $dlFormatted = date('Y-m-d H:i', $dlTs);
+    $status = $row['order_status'];
+
+    if ($status === 'Completed') {
+        $compTs = !empty($row['completion_date']) ? strtotime($row['completion_date']) : time();
+        if ($compTs <= $dlTs) {
+            return '<span>' . $dlFormatted . '</span><br><span class="status-badge status-Ready" style="font-size:11px;padding:2px 7px;">Closed On Time</span>';
+        }
+        return '<span>' . $dlFormatted . '</span><br><span class="status-badge" style="background:#fee2e2;color:#b91c1c;font-size:11px;padding:2px 7px;">Closed Late</span>';
+    }
+
+    if ($status === 'Ready') {
+        return '<span>' . $dlFormatted . '</span><br><span class="status-badge status-Ready" style="font-size:11px;padding:2px 7px;">Ready for Pickup</span>';
+    }
+
+    $now = time();
+    if ($dlTs < $now) {
+        return '<strong style="color:#dc2626;">' . $dlFormatted . '</strong><br><span class="status-badge" style="background:#fee2e2;color:#b91c1c;font-size:11px;padding:2px 7px;">Overdue</span>';
+    }
+    if (date('Y-m-d', $dlTs) === date('Y-m-d', $now)) {
+        return '<strong style="color:#d97706;">' . $dlFormatted . '</strong><br><span class="status-badge" style="background:#fef3c7;color:#92400e;font-size:11px;padding:2px 7px;">Due Today</span>';
+    }
+    return '<span>' . $dlFormatted . '</span><br><span class="status-badge status-Diagnostics" style="font-size:11px;padding:2px 7px;">On Time</span>';
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -312,9 +428,9 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
     <?php renderFlash(); ?>
 
     <h1 class="page-title">Service Management Dashboard</h1>
-    <p class="page-subtitle">Overview of technical repairs, order search, and registrations</p>
+    <p class="page-subtitle">Overview of technical repairs, engineer queues, deadlines, and registrations</p>
 
-    <div class="admin-stats">
+    <div class="admin-stats" style="grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));">
         <div class="stat-card">
             <h3><?= $total_active ?></h3>
             <p>Active Orders</p>
@@ -327,9 +443,12 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
             <h3><?= $ready_count ?></h3>
             <p>Ready for Pickup</p>
         </div>
+        <div class="stat-card">
+            <h3 style="color: <?= $overdue_count > 0 ? '#dc2626' : '#16a34a' ?>;"><?= $overdue_count ?></h3>
+            <p>Overdue Orders</p>
+        </div>
     </div>
 
-    <!-- 1. БЛОК ФІЛЬТРІВ, МИТТЄВОГО ПОШУКУ ТА ТАБЛИЦІ -->
     <div class="admin-section-box">
         <h3>Filter Orders</h3>
         <form action="index.php" method="GET" id="filterForm">
@@ -339,6 +458,7 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
                     <label>Order Status</label>
                     <select name="status" id="filterStatus">
                         <option value="active_only" <?= $filterStatus === 'active_only' ? 'selected' : '' ?>>All Active (Not Completed)</option>
+                        <option value="overdue_only" <?= $filterStatus === 'overdue_only' ? 'selected' : '' ?>>Overdue Only</option>
                         <option value="all" <?= $filterStatus === 'all' ? 'selected' : '' ?>>All Orders (Including Closed)</option>
                         <option value="Accepted" <?= $filterStatus === 'Accepted' ? 'selected' : '' ?>>Accepted</option>
                         <option value="Diagnostics" <?= $filterStatus === 'Diagnostics' ? 'selected' : '' ?>>Diagnostics</option>
@@ -389,9 +509,8 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
                         <tr>
                             <th>ID</th>
                             <th>Client</th>
-                            <th>Phone</th>
                             <th>Device</th>
-                            <th>Date</th>
+                            <th>Created / Deadline</th>
                             <th>Status</th>
                             <th>Engineer</th>
                             <th>Total & Payment</th>
@@ -401,12 +520,21 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
                     <tbody>
                         <?php if (count($active_orders) > 0): ?>
                             <?php foreach ($active_orders as $row): ?>
+                                <?php $dlInputVal = !empty($row['deadline']) ? date('Y-m-d\TH:i', strtotime($row['deadline'])) : ''; ?>
                                 <tr>
                                     <td><strong>#<?= $row['order_id'] ?></strong></td>
-                                    <td><?= htmlspecialchars($row['client_name']) ?></td>
-                                    <td><?= htmlspecialchars($row['phone_number']) ?></td>
-                                    <td><?= htmlspecialchars($row['brand'] . ' ' . $row['model']) ?></td>
-                                    <td><?= date('Y-m-d', strtotime($row['order_date'])) ?></td>
+                                    <td>
+                                        <?= htmlspecialchars($row['client_name']) ?><br>
+                                        <small class="sub-text"><?= htmlspecialchars($row['phone_number']) ?></small>
+                                    </td>
+                                    <td>
+                                        <?= htmlspecialchars($row['brand'] . ' ' . $row['model']) ?><br>
+                                        <small class="sub-text"><?= number_format((float)$row['estimated_hours'], 1) ?> hrs est.</small>
+                                    </td>
+                                    <td>
+                                        <small class="sub-text">In: <?= date('Y-m-d', strtotime($row['order_date'])) ?></small><br>
+                                        <?= renderDeadlineBadge($row) ?>
+                                    </td>
                                     <td>
                                         <span class="status-badge status-<?= $row['order_status'] ?>">
                                             <?= str_replace('_', ' ', $row['order_status']) ?>
@@ -428,7 +556,8 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
                                             '<?= $row['lead_employee_id'] ?>',
                                             '<?= $row['total_cost'] ?>',
                                             '<?= htmlspecialchars($row['payment_status'] ?? 'Unpaid', ENT_QUOTES) ?>',
-                                            '<?= htmlspecialchars($row['payment_method'] ?? '', ENT_QUOTES) ?>'
+                                            '<?= htmlspecialchars($row['payment_method'] ?? '', ENT_QUOTES) ?>',
+                                            '<?= $dlInputVal ?>'
                                         )">Edit</button>
                                         <a href="print_receipt.php?order_id=<?= $row['order_id'] ?>" target="_blank" class="btn-secondary btn-sm">Receipt</a>
                                     </td>
@@ -436,7 +565,7 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
                             <?php endforeach; ?>
                         <?php else: ?>
                             <tr>
-                                <td colspan="9" style="text-align: center; color: #837a9c;">No orders match your filter criteria.</td>
+                                <td colspan="8" style="text-align: center; color: #837a9c;">No orders match your filter criteria.</td>
                             </tr>
                         <?php endif; ?>
                     </tbody>
@@ -446,7 +575,6 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
         </div>
     </div>
 
-    <!-- 2. ФОРМА СТВОРЕННЯ ЗАМОВЛЕННЯ -->
     <?php if ($canManageOrders): ?>
     <div class="admin-section-box">
         <h3>Register New Order (Fast Checkout)</h3>
@@ -482,7 +610,6 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
                     <input type="email" id="client_email" name="client_email" placeholder="e.g. client@example.com">
                 </div>
 
-                <!-- Вибір зареєстрованого девайса клієнта -->
                 <div class="form-group">
                     <label>Client's Registered Device</label>
                     <select id="existing_device_select" name="existing_device_id" onchange="autoFillDeviceData()" disabled>
@@ -516,23 +643,30 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
 
                 <div class="form-group">
                     <label>Initial Service</label>
-                    <select id="initial_service_select" name="initial_service_id" onchange="autoFillServicePrice()">
-                        <option value="" data-price="10.00">-- Diagnostics Only ($10.00) --</option>
+                    <select id="initial_service_select" name="initial_service_id" onchange="updateOrderEstimate()">
+                        <option value="" data-price="10.00" data-hours="1.0">-- Diagnostics Only ($10.00, 1.0h) --</option>
                         <?php foreach ($services as $s): ?>
-                            <option value="<?= $s['service_id'] ?>" data-price="<?= $s['base_price'] ?>">
-                                <?= htmlspecialchars($s['service_name']) ?> ($<?= number_format($s['base_price'], 2) ?>)
+                            <option value="<?= $s['service_id'] ?>" data-price="<?= $s['base_price'] ?>" data-hours="<?= $s['estimated_hours'] ?>">
+                                <?= htmlspecialchars($s['service_name']) ?> ($<?= number_format($s['base_price'], 2) ?>, <?= $s['estimated_hours'] ?>h)
                             </option>
                         <?php endforeach; ?>
                     </select>
                 </div>
 
                 <div class="form-group">
-                    <label>Assigned Engineer</label>
-                    <select name="lead_employee_id" required>
+                    <label>Assigned Engineer (Queue & Limit 5)</label>
+                    <select id="lead_employee_select" name="lead_employee_id" onchange="updateOrderEstimate()" required>
                         <?php foreach ($engineers as $eng): ?>
-                            <option value="<?= $eng['employee_id'] ?>"><?= htmlspecialchars($eng['full_name']) ?></option>
+                            <?php $isFull = ((int)$eng['active_cnt'] >= MAX_ACTIVE_ORDERS_PER_ENGINEER); ?>
+                            <option value="<?= $eng['employee_id'] ?>"
+                                    data-queued-hours="<?= (float)$eng['queued_hours'] ?>"
+                                    data-active-cnt="<?= (int)$eng['active_cnt'] ?>"
+                                    <?= $isFull ? 'disabled' : '' ?>>
+                                <?= htmlspecialchars($eng['full_name']) ?> — <?= (int)$eng['active_cnt'] ?>/<?= MAX_ACTIVE_ORDERS_PER_ENGINEER ?> active (~<?= number_format((float)$eng['queued_hours'], 1) ?>h queue)<?= $isFull ? ' [FULL]' : '' ?>
+                            </option>
                         <?php endforeach; ?>
                     </select>
+                    <small id="deadline_preview_hint" style="display:block; margin-top:4px; color:#705DFB; font-weight:600;"></small>
                 </div>
 
                 <div class="form-group">
@@ -547,7 +681,6 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
     <?php endif; ?>
 </div>
 
-<!-- МОДАЛЬНЕ ВІКНО РЕДАГУВАННЯ ЗАМОВЛЕННЯ -->
 <div id="editOrderModal" class="modal-overlay">
     <div class="modal-content">
         <div class="modal-header">
@@ -575,12 +708,19 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
                     <label>Assigned Engineer</label>
                     <select id="edit_lead_employee_id" name="lead_employee_id">
                         <?php foreach ($engineers as $eng): ?>
-                            <option value="<?= $eng['employee_id'] ?>"><?= htmlspecialchars($eng['full_name']) ?></option>
+                            <option value="<?= $eng['employee_id'] ?>">
+                                <?= htmlspecialchars($eng['full_name']) ?> (<?= (int)$eng['active_cnt'] ?>/<?= MAX_ACTIVE_ORDERS_PER_ENGINEER ?> active)
+                            </option>
                         <?php endforeach; ?>
                     </select>
                 </div>
 
-                <div class="form-group" style="grid-column: 1 / -1;">
+                <div class="form-group">
+                    <label>Deadline</label>
+                    <input type="datetime-local" id="edit_deadline" name="deadline">
+                </div>
+
+                <div class="form-group">
                     <label>Total Price ($)</label>
                     <input type="number" step="0.01" id="edit_total_cost" name="total_cost" required>
                 </div>
@@ -628,10 +768,8 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
 </footer>
 
 <script>
-// Усі зареєстровані девайси з бази для миттєвого підставляння під клієнта
 const allClientDevices = <?= json_encode($allDevices, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
 
-// 1. Миттєвий AJAX-пошук замовлень
 const searchInput = document.getElementById('liveSearchInput');
 const clearBtn = document.getElementById('clearSearchBtn');
 const resultsContainer = document.getElementById('ordersResultsContainer');
@@ -641,9 +779,7 @@ let activeController = null;
 let debounceTimer = null;
 
 function fetchOrdersResults(queryVal) {
-    if (activeController) {
-        activeController.abort();
-    }
+    if (activeController) activeController.abort();
     activeController = new AbortController();
 
     const statusVal   = document.getElementById('filterStatus')?.value || '';
@@ -670,24 +806,16 @@ function fetchOrdersResults(queryVal) {
             const parser = new DOMParser();
             const doc = parser.parseFromString(html, 'text/html');
             const newBox = doc.getElementById('ordersResultsContainer');
-            if (newBox && resultsContainer) {
-                resultsContainer.innerHTML = newBox.innerHTML;
-            }
+            if (newBox && resultsContainer) resultsContainer.innerHTML = newBox.innerHTML;
         })
-        .catch(err => {
-            if (err.name !== 'AbortError') {
-                console.error(err);
-            }
-        });
+        .catch(err => { if (err.name !== 'AbortError') console.error(err); });
 }
 
 if (searchInput) {
     searchInput.addEventListener('input', function () {
         clearTimeout(debounceTimer);
         const val = searchInput.value;
-        debounceTimer = setTimeout(() => {
-            fetchOrdersResults(val);
-        }, 200);
+        debounceTimer = setTimeout(() => fetchOrdersResults(val), 200);
     });
 }
 
@@ -699,7 +827,6 @@ if (clearBtn && searchInput) {
     });
 }
 
-// 2. Автозаповнення клієнта та підвантаження його девайсів
 function autoFillClientData() {
     const select = document.getElementById('existing_client_select');
     const selectedOption = select.options[select.selectedIndex];
@@ -709,7 +836,6 @@ function autoFillClientData() {
     const emailInput = document.getElementById('client_email');
     const deviceSelect = document.getElementById('existing_device_select');
 
-    // Скидаємо список девайсів
     deviceSelect.innerHTML = '<option value="">-- New Device (fill fields below) --</option>';
 
     if (select.value !== "") {
@@ -722,7 +848,6 @@ function autoFillClientData() {
         phoneInput.readOnly = true;
         emailInput.readOnly = true;
 
-        // Фільтруємо девайси цього клієнта
         const clientDevices = allClientDevices.filter(d => parseInt(d.client_id, 10) === clientId);
         if (clientDevices.length > 0) {
             deviceSelect.disabled = false;
@@ -753,7 +878,6 @@ function autoFillClientData() {
     autoFillDeviceData();
 }
 
-// 3. Автозаповнення полів пристрою при виборі існуючого девайса
 function autoFillDeviceData() {
     const deviceSelect = document.getElementById('existing_device_select');
     const selectedOption = deviceSelect.options[deviceSelect.selectedIndex];
@@ -785,21 +909,35 @@ function autoFillDeviceData() {
     }
 }
 
-// 4. Автозаповнення ціни послуги (діагностика за замовчуванням $10.00)
-function autoFillServicePrice() {
-    const select = document.getElementById('initial_service_select');
-    const selectedOption = select.options[select.selectedIndex];
+function updateOrderEstimate() {
+    const srvSelect = document.getElementById('initial_service_select');
+    const engSelect = document.getElementById('lead_employee_select');
     const priceInput = document.getElementById('total_cost_input');
-    const price = selectedOption.getAttribute('data-price');
+    const hint = document.getElementById('deadline_preview_hint');
 
-    if (price !== null && price !== "") {
-        priceInput.value = parseFloat(price).toFixed(2);
-    } else {
-        priceInput.value = "10.00";
+    let serviceHours = 1.0;
+    if (srvSelect) {
+        const opt = srvSelect.options[srvSelect.selectedIndex];
+        const price = opt.getAttribute('data-price');
+        serviceHours = parseFloat(opt.getAttribute('data-hours') || '1.0');
+        if (priceInput) {
+            priceInput.value = (price !== null && price !== '') ? parseFloat(price).toFixed(2) : '10.00';
+        }
+    }
+
+    if (engSelect && hint) {
+        const engOpt = engSelect.options[engSelect.selectedIndex];
+        const queuedHours = parseFloat(engOpt?.getAttribute('data-queued-hours') || '0');
+        const totalDays = Math.max(1, Math.ceil((queuedHours + serviceHours) / 6.0));
+        const estDate = new Date();
+        estDate.setDate(estDate.getDate() + totalDays);
+        const yyyy = estDate.getFullYear();
+        const mm = String(estDate.getMonth() + 1).padStart(2, '0');
+        const dd = String(estDate.getDate()).padStart(2, '0');
+        hint.textContent = `Auto-deadline: ${yyyy}-${mm}-${dd} 18:00 (${totalDays} work day${totalDays > 1 ? 's' : ''} incl. queue)`;
     }
 }
 
-// 5. Модальне вікно редагування замовлення та оплати
 function togglePaymentMethodField() {
     const payStatus = document.getElementById('edit_payment_status');
     const payMethod = document.getElementById('edit_payment_method');
@@ -810,13 +948,11 @@ function togglePaymentMethodField() {
         payMethod.disabled = true;
     } else {
         payMethod.disabled = false;
-        if (payMethod.value === '') {
-            payMethod.value = 'Card';
-        }
+        if (payMethod.value === '') payMethod.value = 'Card';
     }
 }
 
-function openEditOrderModal(orderId, status, employeeId, totalCost, paymentStatus, paymentMethod) {
+function openEditOrderModal(orderId, status, employeeId, totalCost, paymentStatus, paymentMethod, deadlineVal) {
     document.getElementById('modal_order_title').innerText = 'Edit Order #' + orderId;
     document.getElementById('edit_order_id').value = orderId;
     document.getElementById('edit_order_status').value = status;
@@ -825,15 +961,13 @@ function openEditOrderModal(orderId, status, employeeId, totalCost, paymentStatu
     const costField = document.getElementById('edit_total_cost');
     const payStatusField = document.getElementById('edit_payment_status');
     const payMethodField = document.getElementById('edit_payment_method');
+    const deadlineField = document.getElementById('edit_deadline');
 
     if (empField) empField.value = employeeId;
     if (costField) costField.value = totalCost;
-    if (payStatusField) {
-        payStatusField.value = paymentStatus || 'Unpaid';
-    }
-    if (payMethodField) {
-        payMethodField.value = paymentMethod || '';
-    }
+    if (deadlineField) deadlineField.value = deadlineVal || '';
+    if (payStatusField) payStatusField.value = paymentStatus || 'Unpaid';
+    if (payMethodField) payMethodField.value = paymentMethod || '';
     togglePaymentMethodField();
 
     document.getElementById('editOrderModal').classList.add('active');
@@ -847,6 +981,8 @@ function confirmDeleteOrder() {
     const orderId = document.getElementById('edit_order_id').value;
     return confirm(`Are you sure you want to delete order #${orderId}? This action cannot be undone!`);
 }
+
+document.addEventListener('DOMContentLoaded', updateOrderEstimate);
 </script>
 
 </body>
