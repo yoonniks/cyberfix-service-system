@@ -26,7 +26,7 @@ body {
 
 /* Заголовки адмінки */
 h1, h2, h3, h4, .logo {
-    font-family: 'Aldrich', sans-serif;
+    font-family: 'Montserrat', sans-serif;
     font-weight: 400;
     letter-spacing: 0.5px;
     text-align: left;
@@ -65,7 +65,7 @@ h1, h2, h3, h4, .logo {
     font-size: 24px;
     color: #705DFB;
     text-decoration: none;
-    font-family: 'Aldrich', sans-serif;
+    font-family: 'Montserrat', sans-serif;
 }
 
 .logo img {
@@ -121,7 +121,7 @@ h1, h2, h3, h4, .logo {
     font-size: 30px;
     color: #705DFB;
     margin-bottom: 4px;
-    font-family: 'Aldrich', sans-serif;
+    font-family: 'Montserrat', sans-serif;
 }
 
 .stat-card p {
@@ -161,14 +161,14 @@ h1, h2, h3, h4, .logo {
 .admin-table th, .admin-table td {
     padding: 13px 15px;
     text-align: left;
-    border-bottom: 1px solid #e3deff;
+    /* border-bottom: 1px solid #e3deff; */
     font-size: 13.5px;
 }
 
 .admin-table th {
     background-color: #705DFB;
     color: #ffffff;
-    font-family: 'Aldrich', sans-serif;
+    font-family: 'Montserrat', sans-serif;
     font-weight: 400;
 }
 
@@ -372,12 +372,12 @@ h1, h2, h3, h4, .logo {
 .close-btn:hover { color: #2b2640; }
 
 .admin-footer {
-    background-color: #ffffff;
+    background-color: #705DFB;
     border-top: 1px solid #e3deff;
     padding: 22px 0;
     margin-top: 60px;
     text-align: center;
-    color: #837a9c;
+    color: #f4f2ff;
     font-size: 13.5px;
 }
 

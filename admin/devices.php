@@ -200,11 +200,8 @@ if ($canManageDevices && isset($_GET['edit_id'])) {
                     <a href="devices.php" class="btn-secondary">Reset All</a>
                 </div>
             </form>
-        </div>
 
-        <!-- 2. МИТТЄВИЙ ПОШУК (AJAX) -->
-        <div class="admin-section-box">
-            <h3>Instant Device Search</h3>
+            <h3 style="margin-top: 15px;">Instant Device Search</h3>
             <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
                 <div class="form-group" style="flex: 1; min-width: 260px; margin-bottom: 0;">
                     <label>Search by Serial Number, Model, Brand or Owner</label>
@@ -212,12 +209,9 @@ if ($canManageDevices && isset($_GET['edit_id'])) {
                 </div>
                 <button type="button" id="clearSearchBtn" class="btn-secondary" style="<?= $searchQ === '' ? 'display: none;' : '' ?>">Clear Search</button>
             </div>
-        </div>
 
-        <!-- 3. ТАБЛИЦЯ РЕЗУЛЬТАТІВ -->
-        <div class="admin-section-box" id="devicesResultsContainer">
-            <h3>Registered Devices (Found: <?= $totalRows ?>)</h3>
-            <div class="table-responsive">
+            <h3 style="margin-top: 15px;">Registered Devices (Found: <?= $totalRows ?>)</h3>
+            <div class="table-responsive" id="devicesResultsContainer">
                 <table class="admin-table">
                     <thead>
                         <tr>

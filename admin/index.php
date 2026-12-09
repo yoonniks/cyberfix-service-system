@@ -32,27 +32,63 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_order'])) {
 
         $stmtClient = $pdo->prepare("INSERT INTO Clients (client_type, name, phone_number, email, registration_date) VALUES ('Individual', :name, :phone, :email, NOW())");
         $stmtClient->execute(['name' => $cName, 'phone' => $cPhone, 'email' => $cEmail]);
-        $clientId = $pdo->lastInsertId();
+        $clientId = (int)$pdo->lastInsertId();
     }
 
-    $typeId = (int)$_POST['type_id'];
-    $brand  = trim($_POST['brand']);
-    $model  = trim($_POST['model']);
-    $serial = trim($_POST['serial_number']);
+    // Перевірка: вибрано існуючий пристрій чи створюється новий
+    $deviceId = !empty($_POST['existing_device_id']) ? (int)$_POST['existing_device_id'] : null;
 
-    $stmtDevice = $pdo->prepare("INSERT INTO Devices (client_id, type_id, brand, model, serial_number, first_service_date) VALUES (:client_id, :type_id, :brand, :model, :serial, NOW())");
-    $stmtDevice->execute([
-        'client_id' => $clientId,
-        'type_id'   => $typeId,
-        'brand'     => $brand,
-        'model'     => $model,
-        'serial'    => $serial
-    ]);
-    $deviceId = $pdo->lastInsertId();
+    if ($deviceId) {
+        // Переконуємось, що пристрій дійсно належить цьому клієнту
+        $devCheck = $pdo->prepare("SELECT device_id FROM Devices WHERE device_id = :did AND client_id = :cid");
+        $devCheck->execute(['did' => $deviceId, 'cid' => $clientId]);
+        if (!$devCheck->fetch()) {
+            setFlash('error', 'Selected device does not belong to this client.');
+            header('Location: index.php');
+            exit;
+        }
+    } else {
+        $typeId = (int)$_POST['type_id'];
+        $brand  = trim($_POST['brand']);
+        $model  = trim($_POST['model']);
+        $serial = trim($_POST['serial_number']);
+
+        if ($serial === '') {
+            setFlash('error', 'Serial Number is required for a new device.');
+            header('Location: index.php');
+            exit;
+        }
+
+        // Перевірка, чи пристрій із таким серійним номером уже зареєстрований
+        $snCheck = $pdo->prepare("SELECT device_id, client_id FROM Devices WHERE serial_number = :serial LIMIT 1");
+        $snCheck->execute(['serial' => $serial]);
+        $existingDev = $snCheck->fetch();
+
+        if ($existingDev) {
+            if ((int)$existingDev['client_id'] === $clientId) {
+                // Якщо це пристрій цього ж клієнта — просто використовуємо його замість дублювання
+                $deviceId = (int)$existingDev['device_id'];
+            } else {
+                setFlash('error', "Device with Serial Number '{$serial}' is already registered to another client!");
+                header('Location: index.php');
+                exit;
+            }
+        } else {
+            $stmtDevice = $pdo->prepare("INSERT INTO Devices (client_id, type_id, brand, model, serial_number, first_service_date) VALUES (:client_id, :type_id, :brand, :model, :serial, NOW())");
+            $stmtDevice->execute([
+                'client_id' => $clientId,
+                'type_id'   => $typeId,
+                'brand'     => $brand,
+                'model'     => $model,
+                'serial'    => $serial
+            ]);
+            $deviceId = (int)$pdo->lastInsertId();
+        }
+    }
 
     $serviceId  = !empty($_POST['initial_service_id']) ? (int)$_POST['initial_service_id'] : null;
     $employeeId = (int)$_POST['lead_employee_id'];
-    $totalCost  = (float)$_POST['total_cost'];
+    $totalCost  = isset($_POST['total_cost']) && $_POST['total_cost'] !== '' ? (float)$_POST['total_cost'] : 10.00;
 
     $estHours = 1.0;
     if ($serviceId) {
@@ -80,6 +116,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_order'])) {
     exit;
 }
 
+// 2. ОНОВЛЕННЯ ЗАМОВЛЕННЯ
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_order'])) {
     $orderId = (int)$_POST['order_id'];
     $status  = trim($_POST['order_status']);
@@ -128,6 +165,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_order'])) {
     exit;
 }
 
+// 3. ВИДАЛЕННЯ ЗАМОВЛЕННЯ
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_order'])) {
     if (!$isSuperadmin) {
         setFlash('error', 'Access denied: only Superadmin can delete orders.');
@@ -150,7 +188,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_order'])) {
     exit;
 }
 
-// GET-фільтри та пошук
+// 4. GET-ФІЛЬТРИ ТА ПОШУК
 $searchQ        = trim($_GET['q'] ?? '');
 $filterStatus   = trim($_GET['status'] ?? 'active_only');
 $filterEngineer = (int)($_GET['engineer_id'] ?? 0);
@@ -245,7 +283,9 @@ $ordersStmt->bindValue(':offset', $offset, PDO::PARAM_INT);
 $ordersStmt->execute();
 $active_orders = $ordersStmt->fetchAll();
 
+// Дані для селектів та JS-автозаповнення
 $clients      = $pdo->query("SELECT client_id, name, phone_number, email FROM Clients ORDER BY name ASC")->fetchAll();
+$allDevices   = $pdo->query("SELECT device_id, client_id, type_id, brand, model, serial_number FROM Devices ORDER BY device_id DESC")->fetchAll();
 $engineers    = $pdo->query("SELECT employee_id, CONCAT(first_name, ' ', last_name) AS full_name FROM Employees WHERE staff_type = 'Engineer' AND work_status = 'Active' ORDER BY first_name ASC")->fetchAll();
 $allEngineers = $pdo->query("SELECT employee_id, CONCAT(first_name, ' ', last_name) AS full_name FROM Employees WHERE staff_type = 'Engineer' ORDER BY first_name ASC")->fetchAll();
 $services     = $pdo->query("SELECT service_id, service_name, base_price FROM Services ORDER BY service_name ASC")->fetchAll();
@@ -289,7 +329,7 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
         </div>
     </div>
 
-    <!-- 1. БЛОК ФІЛЬТРІВ -->
+    <!-- 1. БЛОК ФІЛЬТРІВ, МИТТЄВОГО ПОШУКУ ТА ТАБЛИЦІ -->
     <div class="admin-section-box">
         <h3>Filter Orders</h3>
         <form action="index.php" method="GET" id="filterForm">
@@ -332,85 +372,81 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
                 <a href="index.php" class="btn-secondary">Reset All</a>
             </div>
         </form>
-    </div>
 
-    <!-- 2. МИТТЄВИЙ ПОШУК (AJAX) -->
-    <div class="admin-section-box">
-        <h3>Instant Order Search</h3>
-        <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
+        <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-top: 15px;">
             <div class="form-group" style="flex: 1; min-width: 260px; margin-bottom: 0;">
                 <label>Search by Order ID, Client Name, Phone or Device</label>
                 <input type="text" id="liveSearchInput" name="q" value="<?= htmlspecialchars($searchQ) ?>" placeholder="Start typing #ID, client name, phone or model..." autocomplete="off">
             </div>
             <button type="button" id="clearSearchBtn" class="btn-secondary" style="<?= $searchQ === '' ? 'display: none;' : '' ?>">Clear Search</button>
         </div>
-    </div>
 
-    <!-- 3. ТАБЛИЦЯ РЕЗУЛЬТАТІВ -->
-    <div class="admin-section-box" id="ordersResultsContainer">
-        <h3>Service Orders (Found: <?= $totalRows ?>)</h3>
-        <div class="table-responsive">
-            <table class="admin-table">
-                <thead>
-                    <tr>
-                        <th>ID</th>
-                        <th>Client</th>
-                        <th>Phone</th>
-                        <th>Device</th>
-                        <th>Date</th>
-                        <th>Status</th>
-                        <th>Engineer</th>
-                        <th>Total & Payment</th>
-                        <th>Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <?php if (count($active_orders) > 0): ?>
-                        <?php foreach ($active_orders as $row): ?>
-                            <tr>
-                                <td><strong>#<?= $row['order_id'] ?></strong></td>
-                                <td><?= htmlspecialchars($row['client_name']) ?></td>
-                                <td><?= htmlspecialchars($row['phone_number']) ?></td>
-                                <td><?= htmlspecialchars($row['brand'] . ' ' . $row['model']) ?></td>
-                                <td><?= date('Y-m-d', strtotime($row['order_date'])) ?></td>
-                                <td>
-                                    <span class="status-badge status-<?= $row['order_status'] ?>">
-                                        <?= str_replace('_', ' ', $row['order_status']) ?>
-                                    </span>
-                                </td>
-                                <td><?= htmlspecialchars($row['engineer_name'] ?? 'Unassigned') ?></td>
-                                <td>
-                                    <strong>$<?= number_format($row['total_cost'], 2) ?></strong><br>
-                                    <span class="status-badge <?= ($row['payment_status'] ?? 'Unpaid') === 'Paid' ? 'status-Completed' : 'status-Accepted' ?>" style="font-size: 11px; padding: 2px 7px; margin-top: 3px; display: inline-block;">
-                                        <?= htmlspecialchars($row['payment_status'] ?? 'Unpaid') ?>
-                                        <?= !empty($row['payment_method']) ? ' (' . str_replace('_', ' ', $row['payment_method']) . ')' : '' ?>
-                                    </span>
-                                </td>
-                                <td style="white-space: nowrap;">
-                                    <a href="order_details.php?order_id=<?= $row['order_id'] ?>" class="btn-primary btn-sm">Details</a>
-                                    <button class="btn-secondary btn-sm" onclick="openEditOrderModal(
-                                        '<?= $row['order_id'] ?>',
-                                        '<?= $row['order_status'] ?>',
-                                        '<?= $row['lead_employee_id'] ?>',
-                                        '<?= $row['total_cost'] ?>',
-                                        '<?= htmlspecialchars($row['payment_status'] ?? 'Unpaid', ENT_QUOTES) ?>',
-                                        '<?= htmlspecialchars($row['payment_method'] ?? '', ENT_QUOTES) ?>'
-                                    )">Edit</button>
-                                    <a href="print_receipt.php?order_id=<?= $row['order_id'] ?>" target="_blank" class="btn-secondary btn-sm">Receipt</a>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    <?php else: ?>
+        <div id="ordersResultsContainer">
+            <h3 style="margin-top: 20px;">Service Orders (Found: <?= $totalRows ?>)</h3>
+            <div class="table-responsive">
+                <table class="admin-table">
+                    <thead>
                         <tr>
-                            <td colspan="9" style="text-align: center; color: #837a9c;">No orders match your filter criteria.</td>
+                            <th>ID</th>
+                            <th>Client</th>
+                            <th>Phone</th>
+                            <th>Device</th>
+                            <th>Date</th>
+                            <th>Status</th>
+                            <th>Engineer</th>
+                            <th>Total & Payment</th>
+                            <th>Actions</th>
                         </tr>
-                    <?php endif; ?>
-                </tbody>
-            </table>
+                    </thead>
+                    <tbody>
+                        <?php if (count($active_orders) > 0): ?>
+                            <?php foreach ($active_orders as $row): ?>
+                                <tr>
+                                    <td><strong>#<?= $row['order_id'] ?></strong></td>
+                                    <td><?= htmlspecialchars($row['client_name']) ?></td>
+                                    <td><?= htmlspecialchars($row['phone_number']) ?></td>
+                                    <td><?= htmlspecialchars($row['brand'] . ' ' . $row['model']) ?></td>
+                                    <td><?= date('Y-m-d', strtotime($row['order_date'])) ?></td>
+                                    <td>
+                                        <span class="status-badge status-<?= $row['order_status'] ?>">
+                                            <?= str_replace('_', ' ', $row['order_status']) ?>
+                                        </span>
+                                    </td>
+                                    <td><?= htmlspecialchars($row['engineer_name'] ?? 'Unassigned') ?></td>
+                                    <td>
+                                        <strong>$<?= number_format($row['total_cost'], 2) ?></strong><br>
+                                        <span class="status-badge <?= ($row['payment_status'] ?? 'Unpaid') === 'Paid' ? 'status-Completed' : 'status-Accepted' ?>" style="font-size: 11px; padding: 2px 7px; margin-top: 3px; display: inline-block;">
+                                            <?= htmlspecialchars($row['payment_status'] ?? 'Unpaid') ?>
+                                            <?= !empty($row['payment_method']) ? ' (' . str_replace('_', ' ', $row['payment_method']) . ')' : '' ?>
+                                        </span>
+                                    </td>
+                                    <td style="white-space: nowrap;">
+                                        <a href="order_details.php?order_id=<?= $row['order_id'] ?>" class="btn-primary btn-sm">Details</a>
+                                        <button class="btn-secondary btn-sm" onclick="openEditOrderModal(
+                                            '<?= $row['order_id'] ?>',
+                                            '<?= $row['order_status'] ?>',
+                                            '<?= $row['lead_employee_id'] ?>',
+                                            '<?= $row['total_cost'] ?>',
+                                            '<?= htmlspecialchars($row['payment_status'] ?? 'Unpaid', ENT_QUOTES) ?>',
+                                            '<?= htmlspecialchars($row['payment_method'] ?? '', ENT_QUOTES) ?>'
+                                        )">Edit</button>
+                                        <a href="print_receipt.php?order_id=<?= $row['order_id'] ?>" target="_blank" class="btn-secondary btn-sm">Receipt</a>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        <?php else: ?>
+                            <tr>
+                                <td colspan="9" style="text-align: center; color: #837a9c;">No orders match your filter criteria.</td>
+                            </tr>
+                        <?php endif; ?>
+                    </tbody>
+                </table>
+            </div>
+            <?php renderPagination($page, $totalPages, $_GET); ?>
         </div>
-        <?php renderPagination($page, $totalPages, $_GET); ?>
     </div>
 
+    <!-- 2. ФОРМА СТВОРЕННЯ ЗАМОВЛЕННЯ -->
     <?php if ($canManageOrders): ?>
     <div class="admin-section-box">
         <h3>Register New Order (Fast Checkout)</h3>
@@ -446,9 +482,17 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
                     <input type="email" id="client_email" name="client_email" placeholder="e.g. client@example.com">
                 </div>
 
+                <!-- Вибір зареєстрованого девайса клієнта -->
+                <div class="form-group">
+                    <label>Client's Registered Device</label>
+                    <select id="existing_device_select" name="existing_device_id" onchange="autoFillDeviceData()" disabled>
+                        <option value="">-- New Device (fill fields below) --</option>
+                    </select>
+                </div>
+
                 <div class="form-group">
                     <label>Device Category</label>
-                    <select name="type_id" required>
+                    <select id="device_type_id" name="type_id" required>
                         <?php foreach ($devTypes as $dt): ?>
                             <option value="<?= $dt['type_id'] ?>"><?= htmlspecialchars($dt['category_info']) ?></option>
                         <?php endforeach; ?>
@@ -457,23 +501,23 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
 
                 <div class="form-group">
                     <label>Brand</label>
-                    <input type="text" name="brand" placeholder="e.g. ASUS / Apple" required>
+                    <input type="text" id="device_brand" name="brand" placeholder="e.g. ASUS / Apple" required>
                 </div>
 
                 <div class="form-group">
                     <label>Model</label>
-                    <input type="text" name="model" placeholder="e.g. ROG Strix G15" required>
+                    <input type="text" id="device_model" name="model" placeholder="e.g. ROG Strix G15" required>
                 </div>
 
                 <div class="form-group">
                     <label>Serial Number</label>
-                    <input type="text" name="serial_number" placeholder="e.g. SN-9812471">
+                    <input type="text" id="device_serial" name="serial_number" placeholder="e.g. SN-9812471" required>
                 </div>
 
                 <div class="form-group">
                     <label>Initial Service</label>
                     <select id="initial_service_select" name="initial_service_id" onchange="autoFillServicePrice()">
-                        <option value="" data-price="0.00">-- Diagnostics Only --</option>
+                        <option value="" data-price="10.00">-- Diagnostics Only ($10.00) --</option>
                         <?php foreach ($services as $s): ?>
                             <option value="<?= $s['service_id'] ?>" data-price="<?= $s['base_price'] ?>">
                                 <?= htmlspecialchars($s['service_name']) ?> ($<?= number_format($s['base_price'], 2) ?>)
@@ -493,7 +537,7 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
 
                 <div class="form-group">
                     <label>Total Cost ($)</label>
-                    <input type="number" step="0.01" id="total_cost_input" name="total_cost" placeholder="0.00" required>
+                    <input type="number" step="0.01" id="total_cost_input" name="total_cost" value="10.00" placeholder="10.00" required>
                 </div>
             </div>
 
@@ -584,6 +628,9 @@ $ready_count  = $pdo->query("SELECT COUNT(*) as cnt FROM Orders WHERE order_stat
 </footer>
 
 <script>
+// Усі зареєстровані девайси з бази для миттєвого підставляння під клієнта
+const allClientDevices = <?= json_encode($allDevices, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+
 // 1. Миттєвий AJAX-пошук замовлень
 const searchInput = document.getElementById('liveSearchInput');
 const clearBtn = document.getElementById('clearSearchBtn');
@@ -652,7 +699,7 @@ if (clearBtn && searchInput) {
     });
 }
 
-// 2. Автозаповнення клієнта та ціни послуги
+// 2. Автозаповнення клієнта та підвантаження його девайсів
 function autoFillClientData() {
     const select = document.getElementById('existing_client_select');
     const selectedOption = select.options[select.selectedIndex];
@@ -660,8 +707,13 @@ function autoFillClientData() {
     const nameInput = document.getElementById('client_name');
     const phoneInput = document.getElementById('client_phone');
     const emailInput = document.getElementById('client_email');
+    const deviceSelect = document.getElementById('existing_device_select');
+
+    // Скидаємо список девайсів
+    deviceSelect.innerHTML = '<option value="">-- New Device (fill fields below) --</option>';
 
     if (select.value !== "") {
+        const clientId = parseInt(select.value, 10);
         nameInput.value = selectedOption.getAttribute('data-name') || '';
         phoneInput.value = selectedOption.getAttribute('data-phone') || '';
         emailInput.value = selectedOption.getAttribute('data-email') || '';
@@ -669,6 +721,24 @@ function autoFillClientData() {
         nameInput.readOnly = true;
         phoneInput.readOnly = true;
         emailInput.readOnly = true;
+
+        // Фільтруємо девайси цього клієнта
+        const clientDevices = allClientDevices.filter(d => parseInt(d.client_id, 10) === clientId);
+        if (clientDevices.length > 0) {
+            deviceSelect.disabled = false;
+            clientDevices.forEach(dev => {
+                const opt = document.createElement('option');
+                opt.value = dev.device_id;
+                opt.textContent = `#${dev.device_id} — ${dev.brand} ${dev.model} (S/N: ${dev.serial_number || 'N/A'})`;
+                opt.setAttribute('data-type', dev.type_id);
+                opt.setAttribute('data-brand', dev.brand);
+                opt.setAttribute('data-model', dev.model);
+                opt.setAttribute('data-serial', dev.serial_number || '');
+                deviceSelect.appendChild(opt);
+            });
+        } else {
+            deviceSelect.disabled = true;
+        }
     } else {
         nameInput.value = '';
         phoneInput.value = '';
@@ -677,9 +747,45 @@ function autoFillClientData() {
         nameInput.readOnly = false;
         phoneInput.readOnly = false;
         emailInput.readOnly = false;
+        deviceSelect.disabled = true;
+    }
+
+    autoFillDeviceData();
+}
+
+// 3. Автозаповнення полів пристрою при виборі існуючого девайса
+function autoFillDeviceData() {
+    const deviceSelect = document.getElementById('existing_device_select');
+    const selectedOption = deviceSelect.options[deviceSelect.selectedIndex];
+
+    const typeSelect = document.getElementById('device_type_id');
+    const brandInput = document.getElementById('device_brand');
+    const modelInput = document.getElementById('device_model');
+    const serialInput = document.getElementById('device_serial');
+
+    if (deviceSelect.value !== "") {
+        typeSelect.value = selectedOption.getAttribute('data-type') || '';
+        brandInput.value = selectedOption.getAttribute('data-brand') || '';
+        modelInput.value = selectedOption.getAttribute('data-model') || '';
+        serialInput.value = selectedOption.getAttribute('data-serial') || '';
+
+        typeSelect.disabled = true;
+        brandInput.readOnly = true;
+        modelInput.readOnly = true;
+        serialInput.readOnly = true;
+    } else {
+        brandInput.value = '';
+        modelInput.value = '';
+        serialInput.value = '';
+
+        typeSelect.disabled = false;
+        brandInput.readOnly = false;
+        modelInput.readOnly = false;
+        serialInput.readOnly = false;
     }
 }
 
+// 4. Автозаповнення ціни послуги (діагностика за замовчуванням $10.00)
 function autoFillServicePrice() {
     const select = document.getElementById('initial_service_select');
     const selectedOption = select.options[select.selectedIndex];
@@ -688,10 +794,12 @@ function autoFillServicePrice() {
 
     if (price !== null && price !== "") {
         priceInput.value = parseFloat(price).toFixed(2);
+    } else {
+        priceInput.value = "10.00";
     }
 }
 
-// 3. Модальне вікно редагування замовлення та оплати
+// 5. Модальне вікно редагування замовлення та оплати
 function togglePaymentMethodField() {
     const payStatus = document.getElementById('edit_payment_status');
     const payMethod = document.getElementById('edit_payment_method');

@@ -230,7 +230,31 @@ $paymentOrders = $payOrdersStmt->fetchAll();
             </div>
         </div>
 
-        <!-- 1. ЗНЕОСОБЛЕНИЙ ФІНАНСОВИЙ РЕЄСТР ОПЛАТ (ТІЛЬКИ ПЕРЕГЛЯД) -->
+ <!-- ГРАФІКИ АНАЛІТИКИ -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 24px;">
+            <div class="admin-section-box" style="margin-bottom: 0;">
+                <h3>Orders by Status</h3>
+                <div style="max-width: 260px; margin: 10px auto;">
+                    <canvas id="orderStatusChart"></canvas>
+                </div>
+            </div>
+
+            <div class="admin-section-box" style="margin-bottom: 0;">
+                <h3>Revenue by Device Type ($)</h3>
+                <div style="height: 250px; display: flex; align-items: center;">
+                    <canvas id="categoryRevenueChart"></canvas>
+                </div>
+            </div>
+
+            <div class="admin-section-box" style="margin-bottom: 0;">
+                <h3>Engineer Workload (Orders)</h3>
+                <div style="height: 250px; display: flex; align-items: center;">
+                    <canvas id="engineerWorkloadChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- ЗНЕОСОБЛЕНИЙ ФІНАНСОВИЙ РЕЄСТР ОПЛАТ (ТІЛЬКИ ПЕРЕГЛЯД) -->
         <div class="admin-section-box">
             <h3>Order Financial Registry (Read-Only)</h3>
             <div class="table-responsive">
@@ -279,7 +303,40 @@ $paymentOrders = $payOrdersStmt->fetchAll();
             </div>
         </div>
 
-        <!-- 2. ДЕТАЛЬНИЙ ЗАРПЛАТНИЙ РЕЄСТР ПРАЦІВНИКІВ -->
+        <!-- ТОП ПОСЛУГ -->
+        <div class="admin-section-box">
+            <h3>TOP Applied Repair Services</h3>
+            <div class="table-responsive">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Service Name</th>
+                            <th>Times Applied</th>
+                            <th>Successful</th>
+                            <th>Total Billed ($)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php if (count($topServices) > 0): ?>
+                            <?php foreach ($topServices as $ts): ?>
+                                <tr>
+                                    <td><strong><?= htmlspecialchars($ts['service_name']) ?></strong></td>
+                                    <td><?= $ts['times_used'] ?></td>
+                                    <td><?= $ts['success_cnt'] ?></td>
+                                    <td><strong>$<?= number_format($ts['total_billed'], 2) ?></strong></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        <?php else: ?>
+                            <tr>
+                                <td colspan="4" style="text-align: center; color: #837a9c;">No applied services recorded in this period.</td>
+                            </tr>
+                        <?php endif; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+         <!-- ДЕТАЛЬНИЙ ЗАРПЛАТНИЙ РЕЄСТР ПРАЦІВНИКІВ -->
         <div class="admin-section-box">
             <h3>Staff Payroll & Performance Ledger</h3>
             <div class="table-responsive">
@@ -343,62 +400,6 @@ $paymentOrders = $payOrdersStmt->fetchAll();
             </div>
         </div>
 
-        <!-- 3. ГРАФІКИ АНАЛІТИКИ -->
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 24px;">
-            <div class="admin-section-box" style="margin-bottom: 0;">
-                <h3>Orders by Status</h3>
-                <div style="max-width: 260px; margin: 10px auto;">
-                    <canvas id="orderStatusChart"></canvas>
-                </div>
-            </div>
-
-            <div class="admin-section-box" style="margin-bottom: 0;">
-                <h3>Revenue by Device Type ($)</h3>
-                <div style="height: 250px; display: flex; align-items: center;">
-                    <canvas id="categoryRevenueChart"></canvas>
-                </div>
-            </div>
-
-            <div class="admin-section-box" style="margin-bottom: 0;">
-                <h3>Engineer Workload (Orders)</h3>
-                <div style="height: 250px; display: flex; align-items: center;">
-                    <canvas id="engineerWorkloadChart"></canvas>
-                </div>
-            </div>
-        </div>
-
-        <!-- 4. ТОП ПОСЛУГ -->
-        <div class="admin-section-box">
-            <h3>TOP Applied Repair Services</h3>
-            <div class="table-responsive">
-                <table class="admin-table">
-                    <thead>
-                        <tr>
-                            <th>Service Name</th>
-                            <th>Times Applied</th>
-                            <th>Successful</th>
-                            <th>Total Billed ($)</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php if (count($topServices) > 0): ?>
-                            <?php foreach ($topServices as $ts): ?>
-                                <tr>
-                                    <td><strong><?= htmlspecialchars($ts['service_name']) ?></strong></td>
-                                    <td><?= $ts['times_used'] ?></td>
-                                    <td><?= $ts['success_cnt'] ?></td>
-                                    <td><strong>$<?= number_format($ts['total_billed'], 2) ?></strong></td>
-                                </tr>
-                            <?php endforeach; ?>
-                        <?php else: ?>
-                            <tr>
-                                <td colspan="4" style="text-align: center; color: #837a9c;">No applied services recorded in this period.</td>
-                            </tr>
-                        <?php endif; ?>
-                    </tbody>
-                </table>
-            </div>
-        </div>
     </div>
 
     <footer class="admin-footer">

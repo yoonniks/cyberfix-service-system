@@ -213,11 +213,8 @@ if ($isSuperadmin && isset($_GET['edit_id'])) {
                     <a href="services.php" class="btn-secondary">Reset All</a>
                 </div>
             </form>
-        </div>
 
-        <!-- 2. МИТТЄВИЙ ПОШУК (AJAX) -->
-        <div class="admin-section-box">
-            <h3>Instant Service Search</h3>
+            <h3 style="margin-top: 15px;">Instant Service Search</h3>
             <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
                 <div class="form-group" style="flex: 1; min-width: 260px; margin-bottom: 0;">
                     <label>Search by Service Name or Description</label>
@@ -225,12 +222,9 @@ if ($isSuperadmin && isset($_GET['edit_id'])) {
                 </div>
                 <button type="button" id="clearSearchBtn" class="btn-secondary" style="<?= $searchQ === '' ? 'display: none;' : '' ?>">Clear Search</button>
             </div>
-        </div>
 
-        <!-- 3. ТАБЛИЦЯ РЕЗУЛЬТАТІВ -->
-        <div class="admin-section-box" id="servicesResultsContainer">
-            <h3>Standard & Custom Services (Found: <?= $totalRows ?>)</h3>
-            <div class="table-responsive">
+            <h3 style="margin-top: 15px;">Standard & Custom Services (Found: <?= $totalRows ?>)</h3>
+            <div class="table-responsive" id="servicesResultsContainer">
                 <table class="admin-table">
                     <thead>
                         <tr>
