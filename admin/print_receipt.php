@@ -2,7 +2,7 @@
 require_once '../includes/auth.php';
 require_once '../config/db.php';
 
-checkAccess(['Superadmin', 'Operator', 'Engineer', 'Accountant']);
+checkAccess(['Superadmin', 'Operator']);
 
 $orderId   = isset($_GET['order_id']) ? (int)$_GET['order_id'] : (int)($_GET['id'] ?? 0);
 $clientId  = isset($_GET['client_id']) ? (int)$_GET['client_id'] : 0;

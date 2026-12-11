@@ -3,7 +3,7 @@ require_once '../includes/auth.php';
 require_once '../includes/helpers.php';
 require_once '../config/db.php';
 
-checkAccess(['Superadmin', 'Operator', 'Engineer']);
+checkAccess(['Superadmin', 'Operator']);
 
 $currentRole = strtolower(trim($_SESSION['admin_role'] ?? ''));
 $isSuperadmin = ($currentRole === 'superadmin');

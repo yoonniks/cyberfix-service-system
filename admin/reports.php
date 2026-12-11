@@ -162,6 +162,93 @@ foreach ($staffLedger as $st) {
 
 $netBalance = $totalRevenue - $activePayroll;
 
+// 2.1. Розрахунок рейтингу ефективності інженерів (за обраний період)
+$ratingWhereSql = !$isAllTime
+    ? "AND DATE(COALESCE(o.completion_date, o.order_date)) BETWEEN :rdf AND :rdt"
+    : "";
+$ratingParams = !$isAllTime ? ['rdf' => $dateFrom, 'rdt' => $dateTo] : [];
+
+$ratingStmt = $pdo->prepare("
+    SELECT 
+        e.employee_id,
+        CONCAT(e.first_name, ' ', e.last_name) AS full_name,
+        e.position,
+        e.work_status,
+        COUNT(DISTINCT CASE WHEN o.order_status = 'Completed' THEN o.order_id END) AS closed_cnt,
+        COUNT(DISTINCT CASE WHEN o.order_status = 'Completed' AND (o.deadline IS NULL OR COALESCE(o.completion_date, o.order_date) <= o.deadline) THEN o.order_id END) AS on_time_cnt,
+        COALESCE(SUM(CASE WHEN o.order_status = 'Completed' THEN o.total_cost ELSE 0 END), 0) AS revenue_sum,
+        COUNT(a.applied_service_id) AS total_services,
+        SUM(CASE WHEN a.result_status = 'Successful' THEN 1 ELSE 0 END) AS success_services,
+        SUM(CASE WHEN a.result_status = 'Failed_Needs_Another_Service' THEN 1 ELSE 0 END) AS failed_services
+    FROM Employees e
+    LEFT JOIN Orders o ON e.employee_id = o.lead_employee_id AND o.order_status = 'Completed' $ratingWhereSql
+    LEFT JOIN Applied_Services a ON o.order_id = a.order_id
+    WHERE e.staff_type = 'Engineer'
+    GROUP BY e.employee_id
+");
+$ratingStmt->execute($ratingParams);
+$rawRatings = $ratingStmt->fetchAll();
+
+$engineerRatings = [];
+foreach ($rawRatings as $rr) {
+    $closedCnt = (int)$rr['closed_cnt'];
+    $onTimeCnt = (int)$rr['on_time_cnt'];
+    $totSrv    = (int)$rr['total_services'];
+    $failSrv   = (int)$rr['failed_services'];
+
+    if ($closedCnt > 0) {
+        $onTimeRate  = round(($onTimeCnt / $closedCnt) * 100, 1);
+        $qualityRate = $totSrv > 0 ? round((($totSrv - $failSrv) / $totSrv) * 100, 1) : 100.0;
+
+        $onTimeScore  = ($onTimeRate / 100) * 50.0;
+        $qualityScore = ($qualityRate / 100) * 35.0;
+        $volumeScore  = min(15.0, $closedCnt * 1.5);
+        $finalScore   = round($onTimeScore + $qualityScore + $volumeScore, 1);
+    } else {
+        $onTimeRate  = 0.0;
+        $qualityRate = 0.0;
+        $finalScore  = 0.0;
+    }
+
+    if ($closedCnt === 0) {
+        $tierLabel = 'No Closed Orders';
+        $tierClass = 'status-Accepted';
+    } elseif ($finalScore >= 90) {
+        $tierLabel = 'Top Master';
+        $tierClass = 'status-Ready';
+    } elseif ($finalScore >= 75) {
+        $tierLabel = 'Reliable';
+        $tierClass = 'status-Diagnostics';
+    } else {
+        $tierLabel = 'Needs Review';
+        $tierClass = 'status-In_Progress';
+    }
+
+    $engineerRatings[] = [
+        'employee_id'   => (int)$rr['employee_id'],
+        'full_name'     => $rr['full_name'],
+        'position'      => $rr['position'],
+        'work_status'   => $rr['work_status'],
+        'closed_cnt'    => $closedCnt,
+        'on_time_cnt'   => $onTimeCnt,
+        'on_time_rate'  => $onTimeRate,
+        'quality_rate'  => $qualityRate,
+        'failed_srv'    => $failSrv,
+        'revenue_sum'   => (float)$rr['revenue_sum'],
+        'score'         => $finalScore,
+        'tier_label'    => $tierLabel,
+        'tier_class'    => $tierClass,
+    ];
+}
+
+// Сортуємо за рейтингом від найвищого до найнижчого
+usort($engineerRatings, function (array $a, array $b): int {
+    if ($b['score'] !== $a['score']) {
+        return $b['score'] <=> $a['score'];
+    }
+    return $b['revenue_sum'] <=> $a['revenue_sum'];
+});
+
 // 3. Графік №1: Динаміка потоку замовлень (Opened vs Closed)
 $flowLabels = [];
 $flowOpened = [];
@@ -513,6 +600,75 @@ $completedOrders = $compStmt->fetchAll();
             </div>
         </div>
 
+        <!-- Рейтинг ефективності інженерів -->
+        <div class="admin-section-box">
+            <h3>Engineer Efficiency &amp; Performance Rating (<?= htmlspecialchars($monthLabel) ?>)</h3>
+            <p class="sub-text" style="margin-bottom: 14px;">
+                Score formula (max 100 pts): <strong>50%</strong> On-Time Deadlines + <strong>35%</strong> First-Time Repair Quality + <strong>15%</strong> Closed Orders Volume.
+            </p>
+            <div class="table-responsive">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Rank</th>
+                            <th>Engineer</th>
+                            <th>Closed Orders</th>
+                            <th>On-Time Rate</th>
+                            <th>Repair Quality</th>
+                            <th>Generated Revenue</th>
+                            <th>Efficiency Score</th>
+                            <th>Tier</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php $rank = 1; ?>
+                        <?php foreach ($engineerRatings as $er): ?>
+                            <tr>
+                                <td><strong>#<?= $rank++ ?></strong></td>
+                                <td>
+                                    <strong><?= htmlspecialchars($er['full_name']) ?></strong><br>
+                                    <small class="sub-text"><?= htmlspecialchars($er['position']) ?></small>
+                                </td>
+                                <td><strong><?= $er['closed_cnt'] ?></strong></td>
+                                <td>
+                                    <?php if ($er['closed_cnt'] > 0): ?>
+                                        <span style="color: <?= $er['on_time_rate'] >= 80 ? '#16a34a' : '#dc2626' ?>; font-weight: 600;">
+                                            <?= number_format($er['on_time_rate'], 1) ?>%
+                                        </span>
+                                        <small class="sub-text">(<?= $er['on_time_cnt'] ?>/<?= $er['closed_cnt'] ?>)</small>
+                                    <?php else: ?>
+                                        <span class="sub-text">—</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <?php if ($er['closed_cnt'] > 0): ?>
+                                        <span style="color: <?= $er['quality_rate'] >= 90 ? '#16a34a' : '#d97706' ?>; font-weight: 600;">
+                                            <?= number_format($er['quality_rate'], 1) ?>%
+                                        </span>
+                                        <?php if ($er['failed_srv'] > 0): ?>
+                                            <br><small style="color: #dc2626;"><?= $er['failed_srv'] ?> failed attempt(s)</small>
+                                        <?php endif; ?>
+                                    <?php else: ?>
+                                        <span class="sub-text">—</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td><strong>$<?= number_format($er['revenue_sum'], 2) ?></strong></td>
+                                <td>
+                                    <strong style="font-size: 15px; color: #705DFB;"><?= number_format($er['score'], 1) ?></strong>
+                                    <small class="sub-text">/ 100</small>
+                                </td>
+                                <td>
+                                    <span class="status-badge <?= $er['tier_class'] ?>">
+                                        <?= htmlspecialchars($er['tier_label']) ?>
+                                    </span>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
         <!-- Категорії техніки та часті несправності -->
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 20px; margin-bottom: 24px;">
             <div class="admin-section-box" style="margin-bottom: 0;">
@@ -625,7 +781,7 @@ $completedOrders = $compStmt->fetchAll();
                             <?php endforeach; ?>
                         <?php else: ?>
                             <tr>
-                                <td colspan="8" style="text-align: center; color: #837a9c;">No completed orders found for this period.</td>
+                                <td colspan="7" style="text-align: center; color: #837a9c;">No completed orders found for this period.</td>
                             </tr>
                         <?php endif; ?>
                     </tbody>

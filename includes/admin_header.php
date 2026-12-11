@@ -18,7 +18,7 @@ $logoHref = ($userRole === 'accountant') ? 'reports.php' : 'index.php';
             <a href="clients.php" class="<?= $currentPage === 'clients.php' ? 'active' : '' ?>">Clients</a>
         <?php endif; ?>
 
-        <?php if (in_array($userRole, ['superadmin', 'operator', 'engineer'], true)): ?>
+        <?php if (in_array($userRole, ['superadmin', 'operator'], true)): ?>
             <a href="devices.php" class="<?= $currentPage === 'devices.php' ? 'active' : '' ?>">Devices</a>
         <?php endif; ?>
 

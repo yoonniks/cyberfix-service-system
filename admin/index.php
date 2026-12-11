@@ -13,6 +13,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'logout') {
 checkAccess(['Superadmin', 'Operator', 'Engineer']);
 
 $currentRole = strtolower(trim($_SESSION['admin_role'] ?? ''));
+$currentEmployeeId = (int)($_SESSION['employee_id'] ?? 0);
 $isSuperadmin = ($currentRole === 'superadmin');
 $canManageOrders = in_array($currentRole, ['superadmin', 'operator'], true);
 
@@ -136,7 +137,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_order'])) {
         }
     }
 
-    // Розрахунок дедлайну з урахуванням поточної черги майстра
     $deadline = calculateDeadlineFromQueue($queueStats['active_hours'], $estHours);
 
     $stmtOrder = $pdo->prepare("
@@ -163,7 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_order'])) {
     $orderId = (int)$_POST['order_id'];
     $status  = trim($_POST['order_status']);
 
-    $completionSql = ($status === 'Completed')
+    $completionSql = in_array($status, ['Ready', 'Completed'], true)
         ? ", completion_date = COALESCE(completion_date, NOW())"
         : ", completion_date = NULL";
 
@@ -173,15 +173,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_order'])) {
             SET order_status = :status
                 $completionSql
             WHERE order_id = :order_id
+              AND lead_employee_id = :eng_id
         ");
         $stmtUpdate->execute([
             'status'   => $status,
-            'order_id' => $orderId
+            'order_id' => $orderId,
+            'eng_id'   => $currentEmployeeId
         ]);
     } else {
         $employeeId = (int)$_POST['lead_employee_id'];
 
-        // Перевірка ліміту активних замовлень, якщо наряд не закривається
         if ($status !== 'Completed') {
             $queueStats = getEngineerQueueStats($pdo, $employeeId, $orderId);
             if ($queueStats['active_cnt'] >= MAX_ACTIVE_ORDERS_PER_ENGINEER) {
@@ -264,6 +265,11 @@ $dateTo         = trim($_GET['date_to'] ?? '');
 $whereClauses = [];
 $params = [];
 
+if ($currentRole === 'engineer') {
+    $whereClauses[] = "o.lead_employee_id = :eng_scope_id";
+    $params['eng_scope_id'] = $currentEmployeeId;
+}
+
 if ($filterStatus === 'active_only') {
     $whereClauses[] = "o.order_status != 'Completed'";
 } elseif ($filterStatus === 'overdue_only') {
@@ -316,6 +322,19 @@ if ($page > $totalPages) {
 }
 $offset = ($page - 1) * $perPage;
 
+$orderBySql = ($currentRole === 'engineer')
+    ? "ORDER BY 
+        CASE 
+            WHEN o.order_status = 'Completed' THEN 3
+            WHEN o.order_status = 'Ready' THEN 2
+            WHEN o.deadline IS NOT NULL AND o.deadline < NOW() THEN 0
+            ELSE 1
+        END ASC,
+        (o.deadline IS NULL) ASC,
+        o.deadline ASC,
+        o.order_date ASC"
+    : "ORDER BY CASE WHEN o.order_status NOT IN ('Ready', 'Completed') AND o.deadline IS NOT NULL AND o.deadline < NOW() THEN 0 ELSE 1 END ASC, o.order_date DESC";
+
 $ordersStmt = $pdo->prepare("
     SELECT 
         o.order_id,
@@ -342,9 +361,7 @@ $ordersStmt = $pdo->prepare("
     LEFT JOIN Employees e ON o.lead_employee_id = e.employee_id
     LEFT JOIN Services s ON o.initial_service_id = s.service_id
     $whereSql
-    ORDER BY 
-        CASE WHEN o.order_status NOT IN ('Ready', 'Completed') AND o.deadline IS NOT NULL AND o.deadline < NOW() THEN 0 ELSE 1 END ASC,
-        o.order_date DESC
+    $orderBySql
     LIMIT :limit OFFSET :offset
 ");
 foreach ($params as $key => $val) {
@@ -355,7 +372,6 @@ $ordersStmt->bindValue(':offset', $offset, PDO::PARAM_INT);
 $ordersStmt->execute();
 $active_orders = $ordersStmt->fetchAll();
 
-// Дані для селектів із завантаженістю інженерів
 $clients    = $pdo->query("SELECT client_id, name, phone_number, email FROM Clients ORDER BY name ASC")->fetchAll();
 $allDevices = $pdo->query("SELECT device_id, client_id, type_id, brand, model, serial_number FROM Devices ORDER BY device_id DESC")->fetchAll();
 
@@ -376,10 +392,14 @@ $allEngineers = $pdo->query("SELECT employee_id, CONCAT(first_name, ' ', last_na
 $services     = $pdo->query("SELECT service_id, service_name, base_price, estimated_hours FROM Services ORDER BY service_name ASC")->fetchAll();
 $devTypes     = $pdo->query("SELECT type_id, CONCAT(device_kind, ' (', service_category, ')') AS category_info FROM Device_Types")->fetchAll();
 
-$total_active  = (int)$pdo->query("SELECT COUNT(*) FROM Orders WHERE order_status != 'Completed'")->fetchColumn();
-$in_progress   = (int)$pdo->query("SELECT COUNT(*) FROM Orders WHERE order_status = 'In_Progress'")->fetchColumn();
-$ready_count   = (int)$pdo->query("SELECT COUNT(*) FROM Orders WHERE order_status = 'Ready'")->fetchColumn();
-$overdue_count = (int)$pdo->query("SELECT COUNT(*) FROM Orders WHERE order_status NOT IN ('Ready', 'Completed') AND deadline IS NOT NULL AND deadline < NOW()")->fetchColumn();
+$statsWhere = ($currentRole === 'engineer')
+    ? " AND lead_employee_id = " . $currentEmployeeId
+    : "";
+
+$total_active  = $pdo->query("SELECT COUNT(*) FROM Orders WHERE order_status != 'Completed'" . $statsWhere)->fetchColumn();
+$in_progress   = $pdo->query("SELECT COUNT(*) FROM Orders WHERE order_status = 'In_Progress'" . $statsWhere)->fetchColumn();
+$ready_count   = $pdo->query("SELECT COUNT(*) FROM Orders WHERE order_status = 'Ready'" . $statsWhere)->fetchColumn();
+$overdue_count = $pdo->query("SELECT COUNT(*) FROM Orders WHERE order_status NOT IN ('Ready', 'Completed') AND deadline IS NOT NULL AND deadline < NOW()" . $statsWhere)->fetchColumn();
 
 function renderDeadlineBadge(array $row): string {
     if (empty($row['deadline'])) {
@@ -428,7 +448,13 @@ function renderDeadlineBadge(array $row): string {
     <?php renderFlash(); ?>
 
     <h1 class="page-title">Service Management Dashboard</h1>
-    <p class="page-subtitle">Overview of technical repairs, engineer queues, deadlines, and registrations</p>
+    <?php if ($currentRole === 'engineer'): ?>
+        <p class="page-subtitle">
+            Personal repair queue: <strong><?= (int)$total_active ?> / <?= MAX_ACTIVE_ORDERS_PER_ENGINEER ?></strong> active slots used (sorted by nearest deadline).
+        </p>
+    <?php else: ?>
+        <p class="page-subtitle">Overview of technical repairs, engineer queues, deadlines, and registrations</p>
+    <?php endif; ?>
 
     <div class="admin-stats" style="grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));">
         <div class="stat-card">
@@ -467,6 +493,7 @@ function renderDeadlineBadge(array $row): string {
                         <option value="Completed" <?= $filterStatus === 'Completed' ? 'selected' : '' ?>>Completed</option>
                     </select>
                 </div>
+                <?php if ($currentRole !== 'engineer'): ?>
                 <div class="form-group">
                     <label>Lead Engineer</label>
                     <select name="engineer_id" id="filterEngineer">
@@ -478,6 +505,7 @@ function renderDeadlineBadge(array $row): string {
                         <?php endforeach; ?>
                     </select>
                 </div>
+                <?php endif; ?>
                 <div class="form-group">
                     <label>Date From</label>
                     <input type="date" name="date_from" id="filterDateFrom" value="<?= htmlspecialchars($dateFrom) ?>">
@@ -519,13 +547,21 @@ function renderDeadlineBadge(array $row): string {
                     </thead>
                     <tbody>
                         <?php if (count($active_orders) > 0): ?>
-                            <?php foreach ($active_orders as $row): ?>
+                            <?php foreach ($active_orders as $idx => $row): ?>
                                 <?php $dlInputVal = !empty($row['deadline']) ? date('Y-m-d\TH:i', strtotime($row['deadline'])) : ''; ?>
                                 <tr>
-                                    <td><strong>#<?= $row['order_id'] ?></strong></td>
                                     <td>
-                                        <?= htmlspecialchars($row['client_name']) ?><br>
-                                        <small class="sub-text"><?= htmlspecialchars($row['phone_number']) ?></small>
+                                        <strong>#<?= $row['order_id'] ?></strong>
+                                        <?php if ($currentRole === 'engineer' && !in_array($row['order_status'], ['Ready', 'Completed'], true) && $filterStatus === 'active_only' && $searchQ === ''): ?>
+                                            <?php $queuePos = $offset + $idx + 1; ?>
+                                            <br><span class="status-badge" style="background:#f0edff;color:#705DFB;font-size:11px;padding:2px 8px;margin-top:4px;display:inline-block;white-space:nowrap;">Queue #<?= $queuePos ?></span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td>
+                                        <?= htmlspecialchars($row['client_name']) ?>
+                                        <?php if ($currentRole !== 'engineer'): ?>
+                                            <br><small class="sub-text"><?= htmlspecialchars($row['phone_number']) ?></small>
+                                        <?php endif; ?>
                                     </td>
                                     <td>
                                         <?= htmlspecialchars($row['brand'] . ' ' . $row['model']) ?><br>
@@ -559,7 +595,9 @@ function renderDeadlineBadge(array $row): string {
                                             '<?= htmlspecialchars($row['payment_method'] ?? '', ENT_QUOTES) ?>',
                                             '<?= $dlInputVal ?>'
                                         )">Edit</button>
-                                        <a href="print_receipt.php?order_id=<?= $row['order_id'] ?>" target="_blank" class="btn-secondary btn-sm">Receipt</a>
+                                        <?php if ($currentRole !== 'engineer'): ?>
+                                            <a href="print_receipt.php?order_id=<?= $row['order_id'] ?>" target="_blank" class="btn-secondary btn-sm">Receipt</a>
+                                        <?php endif; ?>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
