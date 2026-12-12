@@ -1,8 +1,16 @@
 <?php
+
+declare(strict_types=1);
+
+/**
+ * Спільна навігаційна панель адміністративної частини CyberFix.
+ * Динамічно відображає доступні розділи відповідно до ролі авторизованого користувача.
+ */
+
 $currentPage = basename($_SERVER['PHP_SELF']);
-$userRole = strtolower(trim($_SESSION['admin_role'] ?? ''));
-$roleLabel = getRoleLabel($userRole);
-$logoHref = ($userRole === 'accountant') ? 'reports.php' : 'index.php';
+$userRole    = strtolower(trim((string)($_SESSION['admin_role'] ?? '')));
+$roleLabel   = getRoleLabel($userRole);
+$logoHref    = ($userRole === 'accountant') ? 'reports.php' : 'index.php';
 ?>
 <header class="admin-navbar">
     <a href="<?= $logoHref ?>" class="logo">
@@ -34,9 +42,9 @@ $logoHref = ($userRole === 'accountant') ? 'reports.php' : 'index.php';
             <a href="reports.php" class="<?= $currentPage === 'reports.php' ? 'active' : '' ?>">Reports</a>
         <?php endif; ?>
     </nav>
-    <div style="display: flex; align-items: center; gap: 12px;">
+    <div class="admin-user-actions">
         <span class="admin-badge-user">
-            <?= htmlspecialchars($_SESSION['admin_name'] ?? 'User') ?> (<?= htmlspecialchars($roleLabel) ?>)
+            <?= htmlspecialchars((string)($_SESSION['admin_name'] ?? 'User')) ?> (<?= htmlspecialchars($roleLabel) ?>)
         </span>
         <a href="index.php?action=logout" class="btn-danger btn-sm">Logout</a>
     </div>

@@ -1,30 +1,33 @@
 <?php
+
+declare(strict_types=1);
+
+/**
+ * Сторінка автентифікації персоналу сервісного центру CyberFix.
+ * Перевіряє облікові дані працівника, його робочий статус та перенаправляє відповідно до ролі.
+ */
+
 session_start();
 require_once 'config/db.php';
 
 $error = '';
 
+// Перенаправлення вже авторизованого користувача на відповідну сторінку адмін-панелі
 if (isset($_SESSION['admin_id'])) {
-    $role = strtolower(trim($_SESSION['admin_role'] ?? ''));
-    if ($role === 'accountant') {
-        header('Location: admin/reports.php');
-    } else {
-        header('Location: admin/index.php');
-    }
+    $role = strtolower(trim((string)($_SESSION['admin_role'] ?? '')));
+    $targetPage = ($role === 'accountant') ? 'admin/reports.php' : 'admin/index.php';
+    header("Location: {$targetPage}");
     exit;
 }
 
-if (isset($_SESSION['admin_id'])) {
-    header('Location: admin/index.php');
-    exit;
-}
-
+// Обробка форми входу в систему
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $username = trim($_POST['username']);
-    $password = trim($_POST['password']);
+    $username = trim((string)($_POST['username'] ?? ''));
+    $password = trim((string)($_POST['password'] ?? ''));
 
+    // Пошук облікового запису та перевірка поточного робочого статусу працівника
     $stmt = $pdo->prepare("
-        SELECT 
+        SELECT
             a.admin_id,
             a.employee_id,
             a.password,
@@ -42,11 +45,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($admin['work_status'] !== 'Active') {
             $error = 'Your employee account is not active.';
         } else {
-            $_SESSION['admin_id'] = $admin['admin_id'];
-            $_SESSION['employee_id'] = $admin['employee_id'];
-            $_SESSION['admin_name'] = $admin['full_name'];
-            $_SESSION['admin_role'] = $admin['role'];
-            header('Location: admin/index.php');
+            $_SESSION['admin_id']    = (int)$admin['admin_id'];
+            $_SESSION['employee_id'] = (int)$admin['employee_id'];
+            $_SESSION['admin_name']  = $admin['full_name'];
+            $_SESSION['admin_role']  = $admin['role'];
+
+            $role = strtolower(trim((string)$admin['role']));
+            $targetPage = ($role === 'accountant') ? 'admin/reports.php' : 'admin/index.php';
+            header("Location: {$targetPage}");
             exit;
         }
     } else {
@@ -60,34 +66,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CyberFix - Staff Login</title>
-    <link rel="stylesheet" href="assets/css/style_admin.css?v=2">
+    <link rel="stylesheet" href="assets/css/style_admin.css?v=6">
     <link rel="icon" type="image/png" href="assets/img/logo.png">
 </head>
 <body>
-    <div class="container" style="display: flex; justify-content: center; align-items: center; min-height: 95vh;">
-        <div style="background: #ffffff; border: 1px solid #e3deff; border-radius: 14px; width: 100%; max-width: 400px; padding: 40px 30px;">
-            <div style="text-align: center; margin-bottom: 25px;">
-                <img src="assets/img/logo.png" alt="CyberFix" style="height: 45px; margin-bottom: 10px;">
-                <h2 style="color: #705DFB; text-align: center; margin-bottom: 6px;">CyberFix Control</h2>
-                <p style="color: #837a9c; font-size: 13.5px;">Login for staff and admins</p>
+    <div class="container login-wrapper">
+        <div class="login-card">
+            <div class="login-header">
+                <img src="assets/img/logo.png" alt="CyberFix">
+                <h2>CyberFix Control</h2>
+                <p>Login for staff and admins</p>
             </div>
 
-            <?php if ($error): ?>
-                <div class="alert-message" style="background-color: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; text-align: center; font-size: 13px; padding: 8px; margin-bottom: 15px;">
+            <?php if ($error !== ''): ?>
+                <div class="alert-message alert-danger login-alert">
                     <?= htmlspecialchars($error) ?>
                 </div>
             <?php endif; ?>
 
-            <form action="login.php" method="POST" style="display: flex; flex-direction: column; gap: 15px;">
-                <div class="form-group" style="text-align: left;">
+            <form action="login.php" method="POST" class="login-form">
+                <div class="form-group">
                     <label>Login</label>
                     <input type="text" name="username" required placeholder="admin">
                 </div>
-                <div class="form-group" style="text-align: left;">
+                <div class="form-group">
                     <label>Password</label>
                     <input type="password" name="password" required placeholder="••••••••">
                 </div>
-                <button type="submit" class="btn-primary" style="width: 100%; margin-top: 10px;">Sign In</button>
+                <button type="submit" class="btn-primary login-btn">Sign In</button>
             </form>
         </div>
     </div>

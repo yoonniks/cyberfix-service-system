@@ -1,12 +1,22 @@
 <?php
+
+declare(strict_types=1);
+
+/**
+ * Сторінка керування довідником клієнтів сервісного центру CyberFix.
+ * Забезпечує реєстрацію, редагування, видалення, багатокритеріальну фільтрацію,
+ * миттєвий AJAX-пошук та посторінкову навігацію.
+ */
+
 require_once '../includes/auth.php';
 require_once '../includes/helpers.php';
 require_once '../config/db.php';
 
 checkAccess(['Superadmin', 'Operator']);
 
-$isSuperadmin = (strtolower(trim($_SESSION['admin_role'] ?? '')) === 'superadmin');
+$isSuperadmin = (strtolower(trim((string)($_SESSION['admin_role'] ?? ''))) === 'superadmin');
 
+// Обробка видалення клієнта (дозволено виключно Superadmin)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_client'])) {
     if (!$isSuperadmin) {
         setFlash('error', 'Access denied: only Superadmin can delete clients.');
@@ -14,97 +24,124 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_client'])) {
         exit;
     }
 
-    $clientId = (int)$_POST['client_id'];
+    $clientId = (int)($_POST['client_id'] ?? 0);
 
     if ($clientId > 0) {
         try {
-            $stmt = $pdo->prepare("DELETE FROM Clients WHERE client_id = :id");
+            $stmt = $pdo->prepare('DELETE FROM Clients WHERE client_id = :id');
             $stmt->execute(['id' => $clientId]);
             setFlash('success', 'Client deleted successfully!');
         } catch (PDOException $e) {
+            // Захист цілісності: не можна видалити клієнта з прив'язаними пристроями чи замовленнями
             setFlash('error', 'Cannot delete client: they have registered devices or service orders!');
         }
     }
+
     header('Location: clients.php');
     exit;
 }
 
+// Обробка реєстрації нового клієнта
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_client'])) {
-    $type  = $_POST['client_type'];
-    $name  = trim($_POST['name']);
-    $phone = trim($_POST['phone_number']);
-    $email = trim($_POST['email']);
+    $type  = (string)($_POST['client_type'] ?? 'Individual');
+    $name  = trim((string)($_POST['name'] ?? ''));
+    $phone = trim((string)($_POST['phone_number'] ?? ''));
+    $email = trim((string)($_POST['email'] ?? ''));
 
-    $stmt = $pdo->prepare("INSERT INTO Clients (client_type, name, phone_number, email, registration_date) VALUES (:type, :name, :phone, :email, NOW())");
-    if ($stmt->execute(['type' => $type, 'name' => $name, 'phone' => $phone, 'email' => $email])) {
+    $stmt = $pdo->prepare('
+        INSERT INTO Clients (client_type, name, phone_number, email, registration_date)
+        VALUES (:type, :name, :phone, :email, NOW())
+    ');
+
+    if ($stmt->execute([
+        'type'  => $type,
+        'name'  => $name,
+        'phone' => $phone,
+        'email' => $email,
+    ])) {
         setFlash('success', "Client '{$name}' added successfully!");
     }
+
     header('Location: clients.php');
     exit;
 }
 
+// Обробка оновлення даних клієнта з модального вікна
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_client'])) {
-    $clientId = (int)$_POST['client_id'];
-    $type     = $_POST['client_type'];
-    $name     = trim($_POST['name']);
-    $phone    = trim($_POST['phone_number']);
-    $email    = trim($_POST['email']);
+    $clientId = (int)($_POST['client_id'] ?? 0);
+    $type     = (string)($_POST['client_type'] ?? 'Individual');
+    $name     = trim((string)($_POST['name'] ?? ''));
+    $phone    = trim((string)($_POST['phone_number'] ?? ''));
+    $email    = trim((string)($_POST['email'] ?? ''));
 
-    $stmt = $pdo->prepare("UPDATE Clients SET client_type = :type, name = :name, phone_number = :phone, email = :email WHERE client_id = :id");
-    if ($stmt->execute(['type' => $type, 'name' => $name, 'phone' => $phone, 'email' => $email, 'id' => $clientId])) {
+    $stmt = $pdo->prepare('
+        UPDATE Clients
+        SET client_type = :type, name = :name, phone_number = :phone, email = :email
+        WHERE client_id = :id
+    ');
+
+    if ($stmt->execute([
+        'type'  => $type,
+        'name'  => $name,
+        'phone' => $phone,
+        'email' => $email,
+        'id'    => $clientId,
+    ])) {
         setFlash('success', "Client #{$clientId} updated successfully!");
     }
+
     header('Location: clients.php');
     exit;
 }
 
-// GET-фільтри та пошук
-$searchQ    = trim($_GET['q'] ?? '');
-$filterType = trim($_GET['client_type'] ?? '');
-$dateFrom   = trim($_GET['date_from'] ?? '');
-$dateTo     = trim($_GET['date_to'] ?? '');
+// Формування параметрів фільтрації та живого пошуку
+$searchQ    = trim((string)($_GET['q'] ?? ''));
+$filterType = trim((string)($_GET['client_type'] ?? ''));
+$dateFrom   = trim((string)($_GET['date_from'] ?? ''));
+$dateTo     = trim((string)($_GET['date_to'] ?? ''));
 $minOrders  = (int)($_GET['min_orders'] ?? 0);
 
 $whereClauses = [];
-$params = [];
+$params       = [];
 
 if ($searchQ !== '') {
-    $whereClauses[] = "(c.name LIKE :q_name OR c.phone_number LIKE :q_phone OR c.email LIKE :q_email)";
+    $whereClauses[]    = '(CAST(c.client_id AS CHAR) = :q_exact OR c.name LIKE :q_name OR c.phone_number LIKE :q_phone OR c.email LIKE :q_email)';
+    $params['q_exact'] = ltrim($searchQ, '#');
     $params['q_name']  = '%' . $searchQ . '%';
     $params['q_phone'] = '%' . $searchQ . '%';
     $params['q_email'] = '%' . $searchQ . '%';
 }
 
 if (in_array($filterType, ['Individual', 'Corporate'], true)) {
-    $whereClauses[] = "c.client_type = :ctype";
+    $whereClauses[]  = 'c.client_type = :ctype';
     $params['ctype'] = $filterType;
 }
 
 if ($dateFrom !== '') {
-    $whereClauses[] = "DATE(c.registration_date) >= :date_from";
+    $whereClauses[]      = 'DATE(c.registration_date) >= :date_from';
     $params['date_from'] = $dateFrom;
 }
 
 if ($dateTo !== '') {
-    $whereClauses[] = "DATE(c.registration_date) <= :date_to";
+    $whereClauses[]    = 'DATE(c.registration_date) <= :date_to';
     $params['date_to'] = $dateTo;
 }
 
 $whereSql  = count($whereClauses) > 0 ? 'WHERE ' . implode(' AND ', $whereClauses) : '';
 $havingSql = $minOrders > 0 ? 'HAVING COUNT(o.order_id) >= :min_orders' : '';
 
-// Пагінація (по 5 записів)
+// Підрахунок загальної кількості записів для пагінації
 $perPage = 5;
-$page = max(1, (int)($_GET['page'] ?? 1));
+$page    = max(1, (int)($_GET['page'] ?? 1));
 
 $countStmt = $pdo->prepare("
     SELECT COUNT(*) FROM (
         SELECT c.client_id
         FROM Clients c
         LEFT JOIN Orders o ON c.client_id = o.client_id
-        $whereSql
+        {$whereSql}
         GROUP BY c.client_id
-        $havingSql
+        {$havingSql}
     ) AS sub
 ");
 foreach ($params as $key => $val) {
@@ -114,20 +151,22 @@ if ($minOrders > 0) {
     $countStmt->bindValue(':min_orders', $minOrders, PDO::PARAM_INT);
 }
 $countStmt->execute();
-$totalRows = (int)$countStmt->fetchColumn();
+
+$totalRows  = (int)$countStmt->fetchColumn();
 $totalPages = max(1, (int)ceil($totalRows / $perPage));
 if ($page > $totalPages) {
     $page = $totalPages;
 }
 $offset = ($page - 1) * $perPage;
 
+// Вибірка клієнтів поточної сторінки з кількістю замовлень
 $clientsStmt = $pdo->prepare("
     SELECT c.*, COUNT(o.order_id) AS orders_count
     FROM Clients c
     LEFT JOIN Orders o ON c.client_id = o.client_id
-    $whereSql
+    {$whereSql}
     GROUP BY c.client_id
-    $havingSql
+    {$havingSql}
     ORDER BY c.client_id DESC
     LIMIT :limit OFFSET :offset
 ");
@@ -142,10 +181,11 @@ $clientsStmt->bindValue(':offset', $offset, PDO::PARAM_INT);
 $clientsStmt->execute();
 $clients = $clientsStmt->fetchAll();
 
+// Отримання даних клієнта для модального вікна редагування
 $editClient = null;
 if (isset($_GET['edit_id'])) {
     $editId = (int)$_GET['edit_id'];
-    $stmt = $pdo->prepare("SELECT * FROM Clients WHERE client_id = :id");
+    $stmt   = $pdo->prepare('SELECT * FROM Clients WHERE client_id = :id');
     $stmt->execute(['id' => $editId]);
     $editClient = $stmt->fetch();
 }
@@ -156,7 +196,7 @@ if (isset($_GET['edit_id'])) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CyberFix Admin - Clients</title>
-    <link rel="stylesheet" href="../assets/css/style_admin.css?v=3">
+    <link rel="stylesheet" href="../assets/css/style_admin.css?v=7">
     <link rel="icon" type="image/png" href="../assets/img/logo.png">
 </head>
 <body>
@@ -168,14 +208,13 @@ if (isset($_GET['edit_id'])) {
 
         <?php renderFlash(); ?>
 
-        <!-- 1. БЛОК ФІЛЬТРІВ -->
         <div class="admin-section-box">
             <h3>Filter Clients</h3>
             <form action="clients.php" method="GET" id="filterForm">
-                <input type="hidden" name="q" id="filterHiddenQ" value="<?= htmlspecialchars($searchQ) ?>">
+                <input type="hidden" name="q" id="filterHiddenQ" value="<?= htmlspecialchars($searchQ, ENT_QUOTES) ?>">
                 <div class="form-grid">
                     <div class="form-group">
-                        <label>Client Type</label>
+                        <label for="filterClientType">Client Type</label>
                         <select name="client_type" id="filterClientType">
                             <option value="">-- All Types --</option>
                             <option value="Individual" <?= $filterType === 'Individual' ? 'selected' : '' ?>>Individual</option>
@@ -183,73 +222,84 @@ if (isset($_GET['edit_id'])) {
                         </select>
                     </div>
                     <div class="form-group">
-                        <label>Min Orders Count</label>
+                        <label for="filterMinOrders">Min Orders Count</label>
                         <input type="number" min="0" name="min_orders" id="filterMinOrders" value="<?= $minOrders > 0 ? $minOrders : '' ?>" placeholder="e.g. 1">
                     </div>
                     <div class="form-group">
-                        <label>Registered From</label>
-                        <input type="date" name="date_from" id="filterDateFrom" value="<?= htmlspecialchars($dateFrom) ?>">
+                        <label for="filterDateFrom">Registered From</label>
+                        <input type="date" name="date_from" id="filterDateFrom" value="<?= htmlspecialchars($dateFrom, ENT_QUOTES) ?>">
                     </div>
                     <div class="form-group">
-                        <label>Registered To</label>
-                        <input type="date" name="date_to" id="filterDateTo" value="<?= htmlspecialchars($dateTo) ?>">
+                        <label for="filterDateTo">Registered To</label>
+                        <input type="date" name="date_to" id="filterDateTo" value="<?= htmlspecialchars($dateTo, ENT_QUOTES) ?>">
                     </div>
                 </div>
-                <div style="display: flex; gap: 10px; margin-top: 15px;">
+                <div class="filter-actions-row">
                     <button type="submit" class="btn-primary">Apply Filters</button>
                     <a href="clients.php" class="btn-secondary">Reset All</a>
                 </div>
             </form>
 
-            <h3 style="margin-top: 15px;">Instant Client Search</h3>
-            <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
-                <div class="form-group" style="flex: 1; min-width: 260px; margin-bottom: 0;">
-                    <label>Search by Name, Phone or Email</label>
-                    <input type="text" id="liveSearchInput" name="q" value="<?= htmlspecialchars($searchQ) ?>" placeholder="Start typing name, +380... or email..." autocomplete="off">
+            <div class="search-bar-row">
+                <div class="form-group search-input-wrap">
+                    <label for="liveSearchInput">Search by ID, Name, Phone or Email</label>
+                    <input type="text"
+                           id="liveSearchInput"
+                           name="q"
+                           value="<?= htmlspecialchars($searchQ, ENT_QUOTES) ?>"
+                           data-search-url="clients.php"
+                           data-results-container="clientsResultsContainer"
+                           data-filters="filterClientType,filterMinOrders,filterDateFrom,filterDateTo"
+                           placeholder="Start typing #ID, name, +380... or email..."
+                           autocomplete="off">
                 </div>
-                <button type="button" id="clearSearchBtn" class="btn-secondary" style="<?= $searchQ === '' ? 'display: none;' : '' ?>">Clear Search</button>
+                <button type="button" id="clearSearchBtn" class="btn-secondary <?= $searchQ === '' ? 'd-none' : '' ?>">Clear Search</button>
             </div>
 
-            <h3 style="margin-top: 15px;">Registered Clients (Found: <?= $totalRows ?>)</h3>
-            <div class="table-responsive" id="clientsResultsContainer">
-                <table class="admin-table">
-                    <thead>
-                        <tr>
-                            <th>ID</th>
-                            <th>Type</th>
-                            <th>Full Name / Company</th>
-                            <th>Phone</th>
-                            <th>Email</th>
-                            <th>Orders</th>
-                            <th>Registration Date</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php if (count($clients) > 0): ?>
-                            <?php foreach ($clients as $cl): ?>
-                                <tr>
-                                    <td><strong>#<?= $cl['client_id'] ?></strong></td>
-                                    <td><?= htmlspecialchars($cl['client_type']) ?></td>
-                                    <td><?= htmlspecialchars($cl['name']) ?></td>
-                                    <td><?= htmlspecialchars($cl['phone_number']) ?></td>
-                                    <td><?= htmlspecialchars($cl['email'] ?: '-') ?></td>
-                                    <td><span class="status-badge status-Ready"><?= (int)$cl['orders_count'] ?></span></td>
-                                    <td><?= htmlspecialchars(date('Y-m-d', strtotime($cl['registration_date']))) ?></td>
-                                    <td>
-                                        <a href="clients.php?edit_id=<?= $cl['client_id'] ?>" class="btn-primary btn-sm">Edit</a>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
-                        <?php else: ?>
+            <div id="clientsResultsContainer">
+                <h3 class="mt-20">Registered Clients (Found: <?= $totalRows ?>)</h3>
+                <div class="table-responsive">
+                    <table class="admin-table">
+                        <thead>
                             <tr>
-                                <td colspan="8" style="text-align: center; color: #837a9c;">No clients match your filter criteria.</td>
+                                <th>ID</th>
+                                <th>Type</th>
+                                <th>Full Name / Company</th>
+                                <th>Phone</th>
+                                <th>Email</th>
+                                <th>Orders</th>
+                                <th>Registration Date</th>
+                                <th>Action</th>
                             </tr>
-                        <?php endif; ?>
-                    </tbody>
-                </table>
+                        </thead>
+                        <tbody>
+                            <?php if (count($clients) > 0): ?>
+                                <?php foreach ($clients as $cl): ?>
+                                    <tr>
+                                        <td><strong>#<?= (int)$cl['client_id'] ?></strong></td>
+                                        <td><?= htmlspecialchars((string)$cl['client_type']) ?></td>
+                                        <td><?= htmlspecialchars((string)$cl['name']) ?></td>
+                                        <td><?= htmlspecialchars((string)$cl['phone_number']) ?></td>
+                                        <td><?= htmlspecialchars((string)($cl['email'] ?: '-')) ?></td>
+                                        <td><span class="status-badge status-Ready"><?= (int)$cl['orders_count'] ?></span></td>
+                                        <td><?= htmlspecialchars(date('Y-m-d', strtotime((string)$cl['registration_date']))) ?></td>
+                                        <td>
+                                            <div class="table-actions">
+                                                <a href="clients.php?edit_id=<?= (int)$cl['client_id'] ?>" class="btn-primary btn-sm">Edit</a>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            <?php else: ?>
+                                <tr>
+                                    <td colspan="8" class="table-empty">No clients match your filter criteria.</td>
+                                </tr>
+                            <?php endif; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <?php renderPagination($page, $totalPages, $_GET); ?>
             </div>
-            <?php renderPagination($page, $totalPages, $_GET); ?>
         </div>
 
         <div class="admin-section-box">
@@ -257,23 +307,23 @@ if (isset($_GET['edit_id'])) {
             <form action="clients.php" method="POST">
                 <div class="form-grid">
                     <div class="form-group">
-                        <label>Client Type</label>
-                        <select name="client_type">
+                        <label for="newClientType">Client Type</label>
+                        <select name="client_type" id="newClientType">
                             <option value="Individual">Individual</option>
                             <option value="Corporate">Corporate</option>
                         </select>
                     </div>
                     <div class="form-group">
-                        <label>Full Name or Company Name</label>
-                        <input type="text" name="name" required placeholder="e.g. Olena Kovalenko">
+                        <label for="newClientName">Full Name or Company Name</label>
+                        <input type="text" name="name" id="newClientName" required placeholder="e.g. Olena Kovalenko">
                     </div>
                     <div class="form-group">
-                        <label>Phone Number</label>
-                        <input type="text" name="phone_number" required placeholder="e.g. +380971112233">
+                        <label for="newClientPhone">Phone Number</label>
+                        <input type="text" name="phone_number" id="newClientPhone" required placeholder="e.g. +380971112233">
                     </div>
                     <div class="form-group">
-                        <label>Email</label>
-                        <input type="email" name="email" placeholder="e.g. olena@gmail.com">
+                        <label for="newClientEmail">Email</label>
+                        <input type="email" name="email" id="newClientEmail" placeholder="e.g. olena@gmail.com">
                     </div>
                 </div>
                 <button type="submit" name="add_client" class="btn-primary mt-20">Add Client</button>
@@ -285,40 +335,45 @@ if (isset($_GET['edit_id'])) {
         <div class="modal-overlay active">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h3>Edit Client #<?= $editClient['client_id'] ?></h3>
+                    <h3>Edit Client #<?= (int)$editClient['client_id'] ?></h3>
                     <a href="clients.php" class="close-btn">&times;</a>
                 </div>
                 <form action="clients.php" method="POST">
-                    <input type="hidden" name="client_id" value="<?= $editClient['client_id'] ?>">
+                    <input type="hidden" name="client_id" value="<?= (int)$editClient['client_id'] ?>">
                     <div class="form-grid">
-                        <div class="form-group" style="grid-column: 1 / -1;">
-                            <label>Client Type</label>
-                            <select name="client_type">
+                        <div class="form-group col-span-full">
+                            <label for="editClientType">Client Type</label>
+                            <select name="client_type" id="editClientType">
                                 <option value="Individual" <?= $editClient['client_type'] === 'Individual' ? 'selected' : '' ?>>Individual</option>
                                 <option value="Corporate" <?= $editClient['client_type'] === 'Corporate' ? 'selected' : '' ?>>Corporate</option>
                             </select>
                         </div>
-                        <div class="form-group" style="grid-column: 1 / -1;">
-                            <label>Name</label>
-                            <input type="text" name="name" value="<?= htmlspecialchars($editClient['name']) ?>" required>
+                        <div class="form-group col-span-full">
+                            <label for="editClientName">Name</label>
+                            <input type="text" name="name" id="editClientName" value="<?= htmlspecialchars((string)$editClient['name'], ENT_QUOTES) ?>" required>
                         </div>
-                        <div class="form-group" style="grid-column: 1 / -1;">
-                            <label>Phone Number</label>
-                            <input type="text" name="phone_number" value="<?= htmlspecialchars($editClient['phone_number']) ?>" required>
+                        <div class="form-group col-span-full">
+                            <label for="editClientPhone">Phone Number</label>
+                            <input type="text" name="phone_number" id="editClientPhone" value="<?= htmlspecialchars((string)$editClient['phone_number'], ENT_QUOTES) ?>" required>
                         </div>
-                        <div class="form-group" style="grid-column: 1 / -1;">
-                            <label>Email</label>
-                            <input type="email" name="email" value="<?= htmlspecialchars($editClient['email']) ?>">
+                        <div class="form-group col-span-full">
+                            <label for="editClientEmail">Email</label>
+                            <input type="email" name="email" id="editClientEmail" value="<?= htmlspecialchars((string)$editClient['email'], ENT_QUOTES) ?>">
                         </div>
                     </div>
-                    <div class="btn-group mt-20" style="justify-content: space-between; align-items: center;">
+                    <div class="btn-group mt-20 modal-footer-actions">
                         <?php if ($isSuperadmin): ?>
-                        <button type="submit" name="delete_client" class="btn-danger" onclick="return confirm('Are you sure you want to delete this client?');">Delete Client</button>
+                            <button type="submit"
+                                    name="delete_client"
+                                    class="btn-danger"
+                                    data-confirm="Are you sure you want to delete client #<?= (int)$editClient['client_id'] ?>?">
+                                Delete Client
+                            </button>
                         <?php else: ?>
-                        <span></span>
+                            <span></span>
                         <?php endif; ?>
 
-                        <div style="display: flex; gap: 10px;">
+                        <div class="flex-row">
                             <a href="clients.php" class="btn-secondary">Cancel</a>
                             <button type="submit" name="update_client" class="btn-primary">Save Changes</button>
                         </div>
@@ -334,73 +389,6 @@ if (isset($_GET['edit_id'])) {
         </div>
     </footer>
 
-<script>
-const searchInput = document.getElementById('liveSearchInput');
-const clearBtn = document.getElementById('clearSearchBtn');
-const resultsContainer = document.getElementById('clientsResultsContainer');
-const filterHiddenQ = document.getElementById('filterHiddenQ');
-
-let activeController = null;
-let debounceTimer = null;
-
-function fetchClientsResults(queryVal) {
-    if (activeController) {
-        activeController.abort();
-    }
-    activeController = new AbortController();
-
-    const typeVal      = document.getElementById('filterClientType')?.value || '';
-    const minOrdersVal = document.getElementById('filterMinOrders')?.value || '';
-    const dateFromVal  = document.getElementById('filterDateFrom')?.value || '';
-    const dateToVal    = document.getElementById('filterDateTo')?.value || '';
-
-    if (filterHiddenQ) filterHiddenQ.value = queryVal;
-    if (clearBtn) clearBtn.style.display = queryVal.length > 0 ? 'inline-block' : 'none';
-
-    const params = new URLSearchParams();
-    if (queryVal !== '') params.set('q', queryVal);
-    if (typeVal !== '') params.set('client_type', typeVal);
-    if (minOrdersVal !== '' && parseInt(minOrdersVal, 10) > 0) params.set('min_orders', minOrdersVal);
-    if (dateFromVal !== '') params.set('date_from', dateFromVal);
-    if (dateToVal !== '') params.set('date_to', dateToVal);
-
-    const newUrl = 'clients.php' + (params.toString() ? '?' + params.toString() : '');
-    window.history.replaceState({}, '', newUrl);
-
-    fetch(newUrl, { signal: activeController.signal })
-        .then(res => res.text())
-        .then(html => {
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(html, 'text/html');
-            const newBox = doc.getElementById('clientsResultsContainer');
-            if (newBox && resultsContainer) {
-                resultsContainer.innerHTML = newBox.innerHTML;
-            }
-        })
-        .catch(err => {
-            if (err.name !== 'AbortError') {
-                console.error(err);
-            }
-        });
-}
-
-if (searchInput) {
-    searchInput.addEventListener('input', function () {
-        clearTimeout(debounceTimer);
-        const val = searchInput.value;
-        debounceTimer = setTimeout(() => {
-            fetchClientsResults(val);
-        }, 200);
-    });
-}
-
-if (clearBtn && searchInput) {
-    clearBtn.addEventListener('click', function () {
-        searchInput.value = '';
-        searchInput.focus();
-        fetchClientsResults('');
-    });
-}
-</script>
+    <script src="../assets/js/admin.js?v=2"></script>
 </body>
 </html>

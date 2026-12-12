@@ -1,14 +1,23 @@
 <?php
+
+declare(strict_types=1);
+
+/**
+ * Публічна сторінка онлайн-трекінгу статусу замовлення сервісного центру CyberFix.
+ * Дозволяє клієнтам відстежувати активні замовлення за ідентифікатором або номером телефону без авторизації.
+ */
+
 require_once 'config/db.php';
 
-$searchQuery = trim($_GET['q'] ?? $_GET['order_id'] ?? '');
-$ordersList = [];
-$errorMsg = '';
+$searchQuery = trim((string)($_GET['q'] ?? $_GET['order_id'] ?? ''));
+$ordersList  = [];
+$errorMsg    = '';
 
+// Пошук активних замовлень за числовим ідентифікатором або номером телефону клієнта
 if ($searchQuery !== '') {
     if (ctype_digit($searchQuery)) {
         $stmt = $pdo->prepare("
-            SELECT 
+            SELECT
                 o.order_id,
                 o.order_date,
                 o.deadline,
@@ -30,10 +39,10 @@ if ($searchQuery !== '') {
         $stmt->execute(['oid' => (int)$searchQuery]);
         $ordersList = $stmt->fetchAll();
     } else {
-        $cleanPhone = preg_replace('/[^0-9]/', '', $searchQuery);
+        $cleanPhone = (string)preg_replace('/[^0-9]/', '', $searchQuery);
         if (strlen($cleanPhone) >= 7) {
             $stmtPhone = $pdo->prepare("
-                SELECT 
+                SELECT
                     o.order_id,
                     o.order_date,
                     o.deadline,
@@ -65,8 +74,11 @@ if ($searchQuery !== '') {
     }
 }
 
+// Підготовлений запит для отримання переліку призначених робіт у межах замовлення
 $appStmt = $pdo->prepare("
-    SELECT s.service_name, a.result_status
+    SELECT
+        s.service_name,
+        a.result_status
     FROM Applied_Services a
     JOIN Services s ON a.service_id = s.service_id
     WHERE a.order_id = :oid
@@ -74,11 +86,12 @@ $appStmt = $pdo->prepare("
     ORDER BY a.start_date ASC
 ");
 
+// Етапи виконання замовлення для візуальної шкали прогресу
 $stages = [
     'Accepted'    => 'Accepted',
     'Diagnostics' => 'Diagnostics',
     'In_Progress' => 'In Progress',
-    'Ready'       => 'Ready'
+    'Ready'       => 'Ready',
 ];
 $stageKeys = array_keys($stages);
 ?>
@@ -99,7 +112,7 @@ $stageKeys = array_keys($stages);
                 CyberFix
             </a>
             <nav>
-                <a href="index.php">Services & Prices</a>
+                <a href="index.php">Services &amp; Prices</a>
                 <a href="status.php" class="active">Check Status</a>
             </nav>
             <a href="tel:+380971234567" class="header-phone">
@@ -115,14 +128,14 @@ $stageKeys = array_keys($stages);
         <div class="track-box">
             <h2 class="track-title">Track Your Repair Status</h2>
             <p class="track-subtitle">Enter your Order ID or Phone Number to check live status of your active repairs.</p>
-            
+
             <form action="status.php" method="GET" class="track-form">
                 <input type="text" name="q" placeholder="Enter Order ID or Phone Number..." value="<?= htmlspecialchars($searchQuery) ?>" required>
                 <button type="submit" class="btn-primary">Search</button>
             </form>
         </div>
 
-        <?php if ($errorMsg): ?>
+        <?php if ($errorMsg !== ''): ?>
             <div class="track-error-box">
                 <?= $errorMsg ?>
             </div>
@@ -130,7 +143,7 @@ $stageKeys = array_keys($stages);
 
         <?php foreach ($ordersList as $ord): ?>
             <?php
-            $appStmt->execute(['oid' => $ord['order_id']]);
+            $appStmt->execute(['oid' => (int)$ord['order_id']]);
             $appliedServices = $appStmt->fetchAll();
             $currentStageIdx = array_search($ord['order_status'], $stageKeys, true);
             $isOverdue = (!empty($ord['deadline']) && strtotime($ord['deadline']) < time() && $ord['order_status'] !== 'Ready');

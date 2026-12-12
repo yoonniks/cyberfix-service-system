@@ -1,8 +1,23 @@
 <?php
+
+declare(strict_types=1);
+
+/**
+ * Головна публічна сторінка сервісного центру CyberFix.
+ * Відображає інформацію про центр, перелік публічних послуг із БД та етапи обслуговування.
+ */
+
 require_once 'config/db.php';
 
+// Отримання переліку публічних послуг, доступних для відображення на сайті
 $servicesStmt = $pdo->query("
-    SELECT s.service_name, s.description, s.base_price, s.estimated_hours, dt.device_kind, dt.service_category
+    SELECT
+        s.service_name,
+        s.description,
+        s.base_price,
+        s.estimated_hours,
+        dt.device_kind,
+        dt.service_category
     FROM Services s
     JOIN Device_Types dt ON s.type_id = dt.type_id
     WHERE s.is_visible_on_website = 1
@@ -16,8 +31,8 @@ $services = $servicesStmt->fetchAll();
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>CyberFix - Computer Maintenance & Technical Service</title>
-    <link rel="stylesheet" href="assets/css/style.css?v=2">
+    <title>CyberFix - Computer Maintenance &amp; Technical Service</title>
+    <link rel="stylesheet" href="assets/css/style.css?v=5">
     <link rel="icon" type="image/png" href="assets/img/logo.png">
 </head>
 <body>
@@ -28,7 +43,7 @@ $services = $servicesStmt->fetchAll();
                 CyberFix
             </a>
             <nav>
-                <a href="index.php" class="active">Services & Prices</a>
+                <a href="index.php" class="active">Services &amp; Prices</a>
                 <a href="status.php">Check Status</a>
             </nav>
             <a href="tel:+380971234567" class="header-phone">
@@ -43,7 +58,7 @@ $services = $servicesStmt->fetchAll();
     <div class="container">
         <section class="hero">
             <div class="hero-text">
-                <h1>Computer Maintenance & Technical Service</h1>
+                <h1>Computer Maintenance &amp; Technical Service</h1>
                 <p>We provide full support, regular diagnostics, and top-level repair for your laptops and workstation PCs.</p>
                 <a href="status.php" class="btn-primary">Check Order Status</a>
             </div>
@@ -59,20 +74,22 @@ $services = $servicesStmt->fetchAll();
 
     <div class="container">
         <section id="services-list">
-            <h2 class="section-title">Maintenance & Care Packages</h2>
+            <h2 class="section-title">Maintenance &amp; Care Packages</h2>
             <p class="section-subtitle">Full Technical Maintenance Services</p>
 
             <div class="services-grid">
                 <?php foreach ($services as $service): ?>
                     <div class="service-card">
                         <div>
-                            <div class="meta"><?= htmlspecialchars($service['device_kind']) ?> (<?= htmlspecialchars($service['service_category']) ?>)</div>
+                            <div class="meta">
+                                <?= htmlspecialchars($service['device_kind']) ?> (<?= htmlspecialchars($service['service_category']) ?>)
+                            </div>
                             <h3><?= htmlspecialchars($service['service_name']) ?></h3>
                             <p><?= htmlspecialchars($service['description']) ?></p>
                         </div>
                         <div>
-                            <div class="price">$<?= number_format($service['base_price'], 2) ?></div>
-                            <small style="opacity: 0.85;">Est. Time: <?= htmlspecialchars($service['estimated_hours']) ?> hrs</small>
+                            <div class="price">$<?= number_format((float)$service['base_price'], 2) ?></div>
+                            <small class="service-time-hint">Est. Time: <?= htmlspecialchars((string)$service['estimated_hours']) ?> hrs</small>
                         </div>
                     </div>
                 <?php endforeach; ?>
@@ -153,14 +170,14 @@ $services = $servicesStmt->fetchAll();
             <div class="footer-grid">
                 <div class="footer-col">
                     <h4>Quick Links</h4>
-                    <a href="index.php">Services & Prices</a>
+                    <a href="index.php">Services &amp; Prices</a>
                     <a href="status.php">Check Status</a>
                 </div>
                 <div class="footer-col">
                     <h4>Our Services</h4>
-                    <a href="index.php#services-list">PC Cleaning & Dust Protection</a>
-                    <a href="index.php#services-list">Thermal Paste & Liquid Metal Service</a>
-                    <a href="index.php#services-list">Hardware Diagnostics & Tuning</a>
+                    <a href="index.php#services-list">PC Cleaning &amp; Dust Protection</a>
+                    <a href="index.php#services-list">Thermal Paste &amp; Liquid Metal Service</a>
+                    <a href="index.php#services-list">Hardware Diagnostics &amp; Tuning</a>
                     <a href="index.php#services-list">Corporate Office Maintenance</a>
                 </div>
                 <div class="footer-col">
@@ -168,7 +185,7 @@ $services = $servicesStmt->fetchAll();
                     <p>+380 97 123 4567</p>
                     <p>support@cyberfix.com</p>
                     <p>12 Main Street, Lviv, Ukraine</p>
-                    <p style="margin-top: 15px; font-weight: 600; color: #ffffff;">Working Hours</p>
+                    <p class="footer-hours-title">Working Hours</p>
                     <p>Mon-Fri 09:00 - 20:00</p>
                     <p>Sat 10:00 - 18:00</p>
                 </div>

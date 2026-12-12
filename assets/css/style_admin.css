@@ -1,5 +1,49 @@
-@import url('https://fonts.googleapis.com/css2?family=Aldrich&family=Montserrat:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap');
 
+/* Змінні дизайну */
+:root {
+    --color-primary: #705DFB;
+    --color-primary-hover: #5b47e0;
+    --color-primary-light: #f0edff;
+    --color-primary-soft: #f4f2ff;
+    --color-primary-tint: #f5f3ff;
+    --color-scrollbar-thumb: #c5baff;
+
+    --color-bg: #F8F7FF;
+    --color-surface: #ffffff;
+    --color-border: #e3deff;
+    --color-border-strong: #dcd6ff;
+    --color-input-border: #d4cefa;
+
+    --color-text: #2b2640;
+    --color-text-secondary: #554d72;
+    --color-text-muted: #635c80;
+    --color-text-subtle: #837a9c;
+
+    --color-success: #16a34a;
+    --color-success-alt: #28a745;
+    --color-success-bg: #d4edda;
+    --color-success-text: #155724;
+    --color-success-border: #c3e6cb;
+
+    --color-danger: #dc2626;
+    --color-danger-btn: #dc3545;
+    --color-danger-btn-hover: #c82333;
+    --color-danger-bg: #f8d7da;
+    --color-danger-text: #721c24;
+    --color-danger-border: #f5c6cb;
+    --color-overdue-bg: #fee2e2;
+    --color-overdue-text: #b91c1c;
+
+    --color-warning: #d97706;
+    --color-warning-alt: #e67e22;
+    --color-warning-bg: #fef3c7;
+    --color-warning-text: #92400e;
+
+    --font-main: 'Montserrat', sans-serif;
+}
+
+/* Базові стилі та сітка */
 * {
     box-sizing: border-box;
     margin: 0;
@@ -7,11 +51,11 @@
 }
 
 body {
-    background-color: #F8F7FF;
-    color: #2b2640;
-    line-height: 1.6;
-    font-family: 'Montserrat', sans-serif;
+    background-color: var(--color-bg);
+    color: var(--color-text);
+    font-family: var(--font-main);
     font-weight: 500;
+    line-height: 1.6;
 }
 
 .container {
@@ -24,38 +68,66 @@ body {
     min-height: 85vh;
 }
 
-/* Заголовки адмінки */
-h1, h2, h3, h4, .logo {
-    font-family: 'Montserrat', sans-serif;
+/* Типографіка та заголовки сторінок */
+h1,
+h2,
+h3,
+h4,
+.logo {
+    font-family: var(--font-main);
     font-weight: 400;
     letter-spacing: 0.5px;
     text-align: left;
-    color: #705DFB;
+    color: var(--color-primary);
 }
 
 .page-title {
-    color: #705DFB;
     margin-top: 10px;
-    text-align: left;
     font-size: 28px;
+    color: var(--color-primary);
 }
 
 .page-subtitle {
-    color: #635c80;
-    font-size: 13.5px;
     margin-bottom: 25px;
-    text-align: left;
+    font-size: 13.5px;
+    color: var(--color-text-muted);
 }
 
-/* Header Навігації */
+.details-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 20px;
+    margin-bottom: 22px;
+}
+
+.details-header-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.details-header-actions {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 10px;
+    margin-left: auto;
+    padding-top: 4px;
+}
+
+/* Навігація та футер адмін-панелі */
 .admin-navbar {
+    position: sticky;
+    top: 0;
+    z-index: 900;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 20px 0;
+    padding: 16px 0;
     margin-bottom: 25px;
-    background: transparent;
-    border: none;
+    background-color: rgba(248, 247, 255, 0.95);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--color-border);
 }
 
 .logo {
@@ -63,15 +135,13 @@ h1, h2, h3, h4, .logo {
     align-items: center;
     gap: 12px;
     font-size: 24px;
-    color: #705DFB;
     text-decoration: none;
-    font-family: 'Montserrat', sans-serif;
 }
 
 .logo img {
+    display: block;
     height: 38px;
     width: auto;
-    display: block;
 }
 
 .admin-nav-links {
@@ -81,27 +151,38 @@ h1, h2, h3, h4, .logo {
 }
 
 .admin-nav-links a {
-    color: #554d72;
+    color: var(--color-text-secondary);
     text-decoration: none;
     font-weight: 600;
     font-size: 14.5px;
     transition: color 0.2s;
 }
 
-.admin-nav-links a:hover, .admin-nav-links a.active {
-    color: #705DFB;
+.admin-nav-links a:hover,
+.admin-nav-links a.active {
+    color: var(--color-primary);
 }
 
 .admin-badge-user {
-    background-color: #f0edff;
-    color: #705DFB;
     padding: 6px 14px;
     border-radius: 20px;
+    background-color: var(--color-primary-light);
+    color: var(--color-primary);
     font-size: 12.5px;
     font-weight: 600;
 }
 
-/* Stats Cards */
+.admin-footer {
+    margin-top: 60px;
+    padding: 22px 0;
+    background-color: var(--color-primary);
+    border-top: 1px solid var(--color-border);
+    text-align: center;
+    color: var(--color-primary-soft);
+    font-size: 13.5px;
+}
+
+/* Картки статистики та секції */
 .admin-stats {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -109,87 +190,175 @@ h1, h2, h3, h4, .logo {
     margin: 25px 0 35px 0;
 }
 
+.admin-stats-compact {
+    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+}
+
 .stat-card {
-    background: #ffffff;
-    border: 1px solid #e3deff;
-    border-radius: 12px;
     padding: 22px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 12px;
     text-align: left;
 }
 
 .stat-card h3 {
-    font-size: 30px;
-    color: #705DFB;
     margin-bottom: 4px;
-    font-family: 'Montserrat', sans-serif;
+    font-size: 30px;
+    color: var(--color-primary);
 }
 
 .stat-card p {
-    color: #635c80;
     font-size: 13.5px;
     font-weight: 500;
+    color: var(--color-text-muted);
 }
 
-/* Boxes & Sections */
 .admin-section-box {
-    background: #ffffff;
-    border: 1px solid #e3deff;
-    border-radius: 14px;
-    padding: 28px;
     margin-bottom: 35px;
+    padding: 28px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 14px;
 }
 
 .admin-section-box h3 {
-    color: #705DFB;
     margin-bottom: 18px;
     font-size: 20px;
-    text-align: left;
+    color: var(--color-primary);
 }
 
-/* Tables */
+.section-divider {
+    margin: 20px 0;
+    border: 0;
+    border-top: 1px solid var(--color-border);
+}
+
+.section-sub-heading {
+    margin-bottom: 12px;
+    font-size: 16px;
+    color: var(--color-primary);
+}
+
+/* Таблиці */
 .table-responsive {
     overflow-x: auto;
 }
 
 .admin-table {
     width: 100%;
-    border-collapse: collapse;
     margin-top: 10px;
-    background: #ffffff;
+    border-collapse: collapse;
+    background: var(--color-surface);
 }
 
-.admin-table th, .admin-table td {
+.admin-table th,
+.admin-table td {
     padding: 13px 15px;
+    border-bottom: 1px solid var(--color-border);
     text-align: left;
-    /* border-bottom: 1px solid #e3deff; */
     font-size: 13.5px;
 }
 
 .admin-table th {
-    background-color: #705DFB;
-    color: #ffffff;
-    font-family: 'Montserrat', sans-serif;
+    background-color: var(--color-primary);
+    color: var(--color-surface);
     font-weight: 400;
 }
 
-.sub-text { color: #837a9c; }
+.sub-text {
+    color: var(--color-text-subtle);
+}
 
-/* Status Badges */
+.table-empty,
+.table-empty-cell {
+    text-align: center;
+    color: var(--color-text-subtle);
+}
+
+.table-total-row {
+    background-color: var(--color-primary-soft);
+    font-weight: 700;
+}
+
+.table-total-highlight {
+    font-size: 15px;
+    color: var(--color-primary);
+}
+
+.table-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 6px;
+}
+
+.table-actions .btn-sm {
+    padding: 5px 10px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+/* Бейджі статусів та індикатори дедлайнів */
 .status-badge {
     display: inline-block;
     padding: 4px 10px;
     border-radius: 14px;
-    font-weight: 600;
     font-size: 12px;
+    font-weight: 600;
 }
 
-.status-Accepted { background-color: #ffe0b2; color: #e65100; }
-.status-Diagnostics { background-color: #bbdefb; color: #0d47a1; }
-.status-In_Progress { background-color: #e1bee7; color: #4a148c; }
-.status-Ready { background-color: #b2ebf2; color: #006064; }
-.status-Completed { background-color: #c8e6c9; color: #1b5e20; }
+.status-Accepted {
+    background-color: #ffe0b2;
+    color: #e65100;
+}
 
-/* Forms */
+.status-Diagnostics {
+    background-color: #bbdefb;
+    color: #0d47a1;
+}
+
+.status-In_Progress {
+    background-color: #e1bee7;
+    color: #4a148c;
+}
+
+.status-Ready {
+    background-color: #b2ebf2;
+    color: #006064;
+}
+
+.status-Completed {
+    background-color: #c8e6c9;
+    color: #1b5e20;
+}
+
+.badge-sm {
+    display: inline-block;
+    margin-top: 3px;
+    padding: 2px 7px;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.badge-queue {
+    background-color: var(--color-primary-light);
+    color: var(--color-primary);
+}
+
+.badge-overdue,
+.status-badge.badge-danger-soft {
+    background-color: var(--color-overdue-bg) !important;
+    color: var(--color-overdue-text) !important;
+}
+
+.badge-due-today,
+.status-badge.badge-warning-soft {
+    background-color: var(--color-warning-bg) !important;
+    color: var(--color-warning-text) !important;
+}
+
+/* Форми, фільтри та пошук */
 .form-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -203,23 +372,40 @@ h1, h2, h3, h4, .logo {
     text-align: left;
 }
 
+.form-group-full,
+.col-span-full {
+    grid-column: 1 / -1;
+}
+
 .form-group label {
     font-size: 13px;
     font-weight: 600;
-    color: #554d72;
+    color: var(--color-text-secondary);
 }
 
-.form-group input, .form-group select, .form-group textarea {
+.form-group input,
+.form-group select,
+.form-group textarea {
     padding: 9px 12px;
-    border: 1px solid #d4cefa;
+    border: 1px solid var(--color-input-border);
     border-radius: 8px;
-    font-family: 'Montserrat', sans-serif;
+    font-family: var(--font-main);
     font-size: 13.5px;
     outline: none;
 }
 
-.form-group input:focus, .form-group select:focus, .form-group textarea:focus {
-    border-color: #705DFB;
+.form-group input:focus,
+.form-group select:focus,
+.form-group textarea:focus {
+    border-color: var(--color-primary);
+}
+
+.select-compact {
+    padding: 5px 8px;
+    border: 1px solid var(--color-input-border);
+    border-radius: 6px;
+    font-family: var(--font-main);
+    font-size: 12.5px;
 }
 
 .checkbox-group {
@@ -239,78 +425,187 @@ h1, h2, h3, h4, .logo {
     cursor: pointer;
 }
 
-/* Buttons */
-.btn-primary {
-    background-color: #705DFB;
-    color: #ffffff;
-    padding: 10px 20px;
-    border-radius: 8px;
-    text-decoration: none;
-    font-weight: 600;
-    font-size: 13.5px;
-    border: none;
-    cursor: pointer;
-    display: inline-block;
-    transition: background-color 0.2s;
-    font-family: 'Montserrat', sans-serif;
+.field-hint {
+    display: block;
+    margin-top: 5px;
+    font-size: 12px;
 }
 
-.btn-primary:hover { background-color: #5b47e0; }
+.field-hint-primary,
+.deadline-preview-hint {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--color-primary);
+}
 
+.filter-actions-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 16px;
+    margin-bottom: 18px;
+}
+
+.search-bar-row {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 18px;
+    padding-top: 18px;
+    border-top: 1px solid var(--color-border);
+}
+
+.search-bar-field,
+.search-input-group,
+.search-input-wrap {
+    flex: 1;
+    min-width: 260px;
+    margin-bottom: 0;
+}
+
+.inline-action-form {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.inline-status-form {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+/* Кнопки */
+.btn-primary,
 .btn-secondary {
-    background-color: #ffffff;
-    color: #705DFB;
-    border: 1px solid #705DFB;
-    padding: 9px 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     border-radius: 8px;
     text-decoration: none;
-    font-weight: 600;
+    font-family: var(--font-main);
     font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.2;
     cursor: pointer;
-    display: inline-block;
-    font-family: 'Montserrat', sans-serif;
+    transition: background-color 0.2s, color 0.2s;
+}
+
+.btn-primary {
+    padding: 10px 20px;
+    background-color: var(--color-primary);
+    color: var(--color-surface);
+    border: 1px solid var(--color-primary);
+}
+
+.btn-primary:hover {
+    background-color: var(--color-primary-hover);
+    border-color: var(--color-primary-hover);
+}
+
+.btn-secondary {
+    padding: 10px 18px;
+    background-color: var(--color-surface);
+    color: var(--color-primary);
+    border: 1px solid var(--color-primary);
+}
+
+.btn-secondary:hover {
+    background-color: var(--color-primary-light);
 }
 
 .btn-danger {
-    background-color: #dc3545;
-    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     padding: 6px 12px;
+    border: 1px solid var(--color-danger-btn);
     border-radius: 6px;
-    border: none;
-    cursor: pointer;
-    font-size: 12.5px;
+    background-color: var(--color-danger-btn);
+    color: var(--color-surface);
     text-decoration: none;
+    font-family: var(--font-main);
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background-color 0.2s;
 }
 
-.btn-sm { padding: 6px 12px; font-size: 12px; }
-.mt-20 { margin-top: 20px; }
-.btn-group { display: flex; gap: 10px; align-items: center; }
+.btn-danger:hover {
+    background-color: var(--color-danger-btn-hover);
+    border-color: var(--color-danger-btn-hover);
+}
 
-/* Alerts */
-.alert-message {
-    padding: 12px 18px;
+.btn-sm {
+    padding: 6px 12px;
+    font-size: 12px;
+}
+
+.btn-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.btn-disabled {
+    opacity: 0.45;
+    pointer-events: none;
+}
+
+.btn-current-page,
+.pagination-current {
+    cursor: default;
+}
+
+/* Єдина висота та відступи для кнопок дії в нижній панелі модальних вікон */
+.modal-content .btn-group .btn-primary,
+.modal-content .btn-group .btn-secondary,
+.modal-content .btn-group .btn-danger {
+    height: 38px;
+    padding: 0 18px;
     border-radius: 8px;
-    margin-bottom: 20px;
-    font-weight: 600;
     font-size: 13.5px;
 }
 
-.alert-success { background-color: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
-.alert-danger { background-color: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+/* Сповіщення */
+.alert-message {
+    margin-bottom: 20px;
+    padding: 12px 18px;
+    border-radius: 8px;
+    font-size: 13.5px;
+    font-weight: 600;
+}
 
-/* Modals */
+.alert-success {
+    background-color: var(--color-success-bg);
+    color: var(--color-success-text);
+    border: 1px solid var(--color-success-border);
+}
+
+.alert-danger {
+    background-color: var(--color-danger-bg);
+    color: var(--color-danger-text);
+    border: 1px solid var(--color-danger-border);
+}
+
+/* Модальні вікна */
 .modal-overlay {
     position: fixed;
     top: 0;
     left: 0;
-    width: 100%;
-    height: 100%;
-    background-color: rgba(43, 38, 64, 0.6);
+    z-index: 1000;
     display: flex;
     align-items: center;
     justify-content: center;
+    width: 100%;
+    height: 100%;
     padding: 20px;
-    z-index: 1000;
+    background-color: rgba(43, 38, 64, 0.6);
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.2s ease;
@@ -322,97 +617,233 @@ h1, h2, h3, h4, .logo {
 }
 
 .modal-content {
-    background-color: #ffffff;
-    border-radius: 16px;
-    max-width: 580px;
-    width: 92%;
-    max-height: 85vh;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    width: 92%;
+    max-width: 580px;
+    max-height: 85vh;
     padding: 24px 0;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+    overflow: hidden;
+    border-radius: 16px;
+    background-color: var(--color-surface);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+}
+
+.modal-content-wide {
+    max-width: 620px;
 }
 
 .modal-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 0 28px 14px 28px;
-    margin-bottom: 16px;
-    border-bottom: 1px solid #e3deff;
     flex-shrink: 0;
+    margin-bottom: 16px;
+    padding: 0 28px 14px 28px;
+    border-bottom: 1px solid var(--color-border);
 }
 
-.modal-content form {
+.modal-header h3 {
+    font-size: 20px;
+    color: var(--color-primary);
+}
+
+.close-btn {
+    border: none;
+    background: none;
+    color: var(--color-text-subtle);
+    text-decoration: none;
+    font-size: 24px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.close-btn:hover {
+    color: var(--color-text);
+}
+
+.modal-content form,
+.modal-body,
+.modal-body-scroll {
     overflow-y: auto;
-    padding: 0 28px 6px 28px;
+    padding: 0 28px 10px 28px;
 }
 
-.modal-content form::-webkit-scrollbar {
+.modal-content form::-webkit-scrollbar,
+.modal-body::-webkit-scrollbar,
+.modal-body-scroll::-webkit-scrollbar {
     width: 6px;
 }
 
-.modal-content form::-webkit-scrollbar-track {
-    background: #f4f2ff;
+.modal-content form::-webkit-scrollbar-track,
+.modal-body::-webkit-scrollbar-track,
+.modal-body-scroll::-webkit-scrollbar-track {
+    background: var(--color-primary-soft);
     border-radius: 6px;
 }
 
-.modal-content form::-webkit-scrollbar-thumb {
-    background: #c5baff;
+.modal-content form::-webkit-scrollbar-thumb,
+.modal-body::-webkit-scrollbar-thumb,
+.modal-body-scroll::-webkit-scrollbar-thumb {
+    background: var(--color-scrollbar-thumb);
     border-radius: 6px;
 }
 
-.modal-content form::-webkit-scrollbar-thumb:hover {
-    background: #705DFB;
+.modal-content form::-webkit-scrollbar-thumb:hover,
+.modal-body::-webkit-scrollbar-thumb:hover,
+.modal-body-scroll::-webkit-scrollbar-thumb:hover {
+    background: var(--color-primary);
 }
 
-.modal-header h3 { color: #705DFB; font-size: 20px; }
-.close-btn { background: none; border: none; font-size: 24px; cursor: pointer; color: #837a9c; text-decoration: none; }
-.close-btn:hover { color: #2b2640; }
-
-.admin-footer {
-    background-color: #705DFB;
-    border-top: 1px solid #e3deff;
-    padding: 22px 0;
-    margin-top: 60px;
-    text-align: center;
-    color: #f4f2ff;
-    font-size: 13.5px;
+.modal-actions-between,
+.modal-footer-actions {
+    justify-content: space-between;
+    align-items: center;
 }
 
-/* =========================================
-   Receipt Page & Print Styles (print_receipt.php)
-   ========================================= */
-body.receipt-page {
-    background: #f4f3fa;
-    padding: 30px;
+.detail-block-label {
+    display: block;
+    font-size: 12px;
+    color: var(--color-text-subtle);
 }
 
-.receipt-actions {
-    max-width: 680px;
-    margin: 0 auto 18px auto;
+.detail-salary-highlight {
+    font-size: 16px;
+    color: var(--color-success);
+}
+
+/* Пагінація */
+.pagination-bar,
+.pagination-wrapper {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 20px;
+}
+
+.pagination-info {
+    font-size: 13px;
+    color: var(--color-text-subtle);
+}
+
+.pagination-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+/* Аналітика та звіти */
+.reports-charts-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 20px;
+    margin-bottom: 24px;
+}
+
+.reports-split-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 20px;
+    margin-bottom: 24px;
+}
+
+.chart-container {
+    position: relative;
+    height: 250px;
+}
+
+.month-switcher-box {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+}
+
+.month-current-label {
+    min-width: 170px;
+    text-align: center;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--color-primary);
+}
+
+/* Сторінка входу */
+.login-wrapper {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 95vh;
+}
+
+.login-card {
+    width: 100%;
+    max-width: 400px;
+    padding: 40px 30px;
+    border: 1px solid var(--color-border);
+    border-radius: 14px;
+    background: var(--color-surface);
+}
+
+.login-header {
+    margin-bottom: 25px;
+    text-align: center;
+}
+
+.login-header img {
+    height: 45px;
+    margin-bottom: 10px;
+}
+
+.login-header h2 {
+    margin-bottom: 6px;
+    text-align: center;
+    color: var(--color-primary);
+}
+
+.login-header p {
+    font-size: 13.5px;
+    color: var(--color-text-subtle);
+}
+
+.login-form {
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+}
+
+/* Квитанція та стилі друку */
+body.receipt-page {
+    padding: 30px;
+    background: #f4f3fa;
+}
+
+.receipt-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    max-width: 680px;
+    margin: 0 auto 18px auto;
 }
 
 .receipt-box {
     max-width: 680px;
     margin: 0 auto;
-    background: #ffffff;
-    border: 1px solid #dcd6ff;
-    border-radius: 12px;
     padding: 35px 40px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 12px;
+    background: var(--color-surface);
 }
 
 .receipt-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    border-bottom: 2px solid #705DFB;
-    padding-bottom: 18px;
     margin-bottom: 24px;
+    padding-bottom: 18px;
+    border-bottom: 2px solid var(--color-primary);
 }
 
 .receipt-brand {
@@ -422,34 +853,34 @@ body.receipt-page {
 }
 
 .receipt-brand img {
-    height: 40px;
     width: auto;
+    height: 40px;
 }
 
 .receipt-brand h1 {
     margin: 0;
     font-size: 24px;
-    color: #705DFB;
+    color: var(--color-primary);
 }
 
 .receipt-brand-sub {
-    color: #837a9c;
     font-size: 12px;
+    color: var(--color-text-subtle);
 }
 
 .receipt-meta {
     text-align: right;
     font-size: 13px;
-    color: #635c80;
+    color: var(--color-text-muted);
 }
 
 .receipt-section-title {
-    font-size: 13px;
-    text-transform: uppercase;
-    color: #705DFB;
-    font-weight: 700;
     margin: 20px 0 10px 0;
+    font-size: 13px;
+    font-weight: 700;
     letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--color-primary);
 }
 
 .receipt-grid {
@@ -462,23 +893,23 @@ body.receipt-page {
 .receipt-grid div span {
     display: block;
     font-size: 12px;
-    color: #837a9c;
+    color: var(--color-text-subtle);
 }
 
 .receipt-table {
     width: 100%;
-    border-collapse: collapse;
     margin-top: 12px;
+    border-collapse: collapse;
     font-size: 14px;
 }
 
 .receipt-table th {
-    background: #f5f3ff;
-    color: #705DFB;
-    text-align: left;
     padding: 10px 12px;
-    border-bottom: 1px solid #e3deff;
-    font-family: 'Montserrat', sans-serif;
+    border-bottom: 1px solid var(--color-border);
+    background: var(--color-primary-tint);
+    color: var(--color-primary);
+    text-align: left;
+    font-family: var(--font-main);
     font-weight: 700;
 }
 
@@ -493,35 +924,35 @@ body.receipt-page {
 }
 
 .receipt-issue-tag {
-    color: #705DFB;
     font-size: 12px;
+    color: var(--color-primary);
 }
 
 .receipt-desc-text {
-    color: #837a9c;
     font-size: 12px;
+    color: var(--color-text-subtle);
 }
 
 .receipt-total-row {
-    text-align: right;
     margin-top: 22px;
+    text-align: right;
     font-size: 20px;
     font-weight: 700;
-    color: #705DFB;
+    color: var(--color-primary);
 }
 
 .receipt-payment-info {
+    margin-top: 6px;
     font-size: 13px;
     font-weight: 600;
-    margin-top: 6px;
 }
 
 .receipt-payment-paid {
-    color: #28a745;
+    color: var(--color-success-alt);
 }
 
 .receipt-payment-unpaid {
-    color: #e67e22;
+    color: var(--color-warning-alt);
 }
 
 .receipt-signatures {
@@ -529,26 +960,217 @@ body.receipt-page {
     justify-content: space-between;
     margin-top: 45px;
     font-size: 13px;
-    color: #635c80;
+    color: var(--color-text-muted);
 }
 
 .receipt-sig-line {
     width: 220px;
-    border-top: 1px solid #999;
     padding-top: 6px;
+    border-top: 1px solid #999;
     text-align: center;
 }
 
 @media print {
     body.receipt-page {
-        background: #ffffff;
         padding: 0;
+        background: var(--color-surface);
     }
+
     .receipt-actions {
         display: none;
     }
+
     .receipt-box {
-        border: none;
         padding: 10px;
+        border: none;
     }
 }
+
+/* Утилітарні класи */
+.d-none,
+.hidden {
+    display: none !important;
+}
+
+.mt-0 {
+    margin-top: 0 !important;
+}
+
+.mt-15 {
+    margin-top: 15px !important;
+}
+
+.mt-20 {
+    margin-top: 20px;
+}
+
+.mb-0 {
+    margin-bottom: 0 !important;
+}
+
+.mb-14 {
+    margin-bottom: 14px !important;
+}
+
+.mb-18 {
+    margin-bottom: 18px !important;
+}
+
+.mb-20 {
+    margin-bottom: 20px !important;
+}
+
+.mb-22 {
+    margin-bottom: 22px !important;
+}
+
+.w-100,
+.form-group.col-span-full select,
+.form-group.col-span-full input {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.nowrap {
+    white-space: nowrap;
+}
+
+.text-center {
+    text-align: center;
+}
+
+.text-right {
+    text-align: right;
+}
+
+.text-muted {
+    color: var(--color-text-subtle);
+}
+
+.text-primary {
+    color: var(--color-primary);
+}
+
+.admin-table .text-success,
+.text-success {
+    color: var(--color-success) !important;
+}
+
+.admin-table .text-danger,
+.text-danger {
+    color: var(--color-danger) !important;
+}
+
+.admin-table .text-warning,
+.text-warning {
+    color: var(--color-warning) !important;
+}
+
+.flex-row,
+.flex-gap-10 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.flex-row-sm {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.flex-row-md {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.flex-between {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.flex-end {
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-end;
+    gap: 10px;
+}
+
+/* Адаптивність */
+@media (max-width: 768px) {
+    .details-header-row {
+        flex-direction: column;
+    }
+
+    .details-header-actions {
+        margin-left: 0;
+    }
+}
+
+/* === Reports Page Layout & Utilities === */
+.report-period-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+}
+
+.period-nav-group,
+.period-actions-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.period-current-label {
+    min-width: 170px;
+    text-align: center;
+    font-size: 18px;
+    font-weight: 700;
+    color: #705DFB;
+}
+
+.btn-disabled {
+    opacity: 0.45;
+    pointer-events: none;
+}
+
+.stats-grid-kpi {
+    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+}
+
+.charts-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 20px;
+    margin-bottom: 24px;
+}
+
+.charts-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 20px;
+    margin-bottom: 24px;
+}
+
+.chart-canvas-wrap {
+    height: 250px;
+}
+
+.table-summary-row {
+    background-color: #f4f2ff;
+    font-weight: 700;
+}
+
+.mb-0 { margin-bottom: 0; }
+.mb-15 { margin-bottom: 15px; }
+.text-right { text-align: right; }
+.text-primary { color: #705DFB; }
+.fw-600 { font-weight: 600; }
+.font-lg { font-size: 15px; }

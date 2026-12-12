@@ -1,14 +1,24 @@
 <?php
+
+declare(strict_types=1);
+
+/**
+ * Сторінка керування реєстром апаратних пристроїв сервісного центру CyberFix.
+ * Забезпечує реєстрацію, редагування, видалення, фільтрацію за типом і брендом,
+ * миттєвий AJAX-пошук та посторінкову навігацію.
+ */
+
 require_once '../includes/auth.php';
 require_once '../includes/helpers.php';
 require_once '../config/db.php';
 
 checkAccess(['Superadmin', 'Operator']);
 
-$currentRole = strtolower(trim($_SESSION['admin_role'] ?? ''));
-$isSuperadmin = ($currentRole === 'superadmin');
+$currentRole      = strtolower(trim((string)($_SESSION['admin_role'] ?? '')));
+$isSuperadmin     = ($currentRole === 'superadmin');
 $canManageDevices = in_array($currentRole, ['superadmin', 'operator'], true);
 
+// Обробка видалення пристрою (дозволено виключно Superadmin)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_device'])) {
     if (!$isSuperadmin) {
         setFlash('error', 'Access denied: only Superadmin can delete devices.');
@@ -16,21 +26,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_device'])) {
         exit;
     }
 
-    $deviceId = (int)$_POST['device_id'];
+    $deviceId = (int)($_POST['device_id'] ?? 0);
 
     if ($deviceId > 0) {
         try {
-            $stmt = $pdo->prepare("DELETE FROM Devices WHERE device_id = :id");
+            $stmt = $pdo->prepare('DELETE FROM Devices WHERE device_id = :id');
             $stmt->execute(['id' => $deviceId]);
             setFlash('success', 'Device deleted successfully!');
         } catch (PDOException $e) {
+            // Захист цілісності: пристрій прив'язаний до замовлень або зафіксованих несправностей
             setFlash('error', 'Cannot delete device: it is linked to service orders or recorded issues!');
         }
     }
+
     header('Location: devices.php');
     exit;
 }
 
+// Обробка додавання нового пристрою
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_device'])) {
     if (!$canManageDevices) {
         setFlash('error', 'Access denied: you do not have permission to add devices.');
@@ -38,20 +51,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_device'])) {
         exit;
     }
 
-    $clientId = (int)$_POST['client_id'];
-    $typeId   = (int)$_POST['type_id'];
-    $brand    = trim($_POST['brand']);
-    $model    = trim($_POST['model']);
-    $serial   = trim($_POST['serial_number']);
+    $clientId = (int)($_POST['client_id'] ?? 0);
+    $typeId   = (int)($_POST['type_id'] ?? 0);
+    $brand    = trim((string)($_POST['brand'] ?? ''));
+    $model    = trim((string)($_POST['model'] ?? ''));
+    $serial   = trim((string)($_POST['serial_number'] ?? ''));
 
-    $stmt = $pdo->prepare("INSERT INTO Devices (client_id, type_id, brand, model, serial_number, first_service_date) VALUES (:client_id, :type_id, :brand, :model, :serial, NOW())");
-    if ($stmt->execute(['client_id' => $clientId, 'type_id' => $typeId, 'brand' => $brand, 'model' => $model, 'serial' => $serial])) {
-        setFlash('success', "Device '{$brand} {$model}' added successfully!");
+    try {
+        $stmt = $pdo->prepare('
+            INSERT INTO Devices (client_id, type_id, brand, model, serial_number, first_service_date)
+            VALUES (:client_id, :type_id, :brand, :model, :serial, NOW())
+        ');
+
+        if ($stmt->execute([
+            'client_id' => $clientId,
+            'type_id'   => $typeId,
+            'brand'     => $brand,
+            'model'     => $model,
+            'serial'    => $serial,
+        ])) {
+            setFlash('success', "Device '{$brand} {$model}' added successfully!");
+        }
+    } catch (PDOException $e) {
+        setFlash('error', 'Cannot add device: serial number already exists or invalid data provided.');
     }
+
     header('Location: devices.php');
     exit;
 }
 
+// Обробка оновлення параметрів пристрою з модального вікна
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_device'])) {
     if (!$canManageDevices) {
         setFlash('error', 'Access denied: you do not have permission to edit devices.');
@@ -59,30 +88,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_device'])) {
         exit;
     }
 
-    $deviceId = (int)$_POST['device_id'];
-    $brand    = trim($_POST['brand']);
-    $model    = trim($_POST['model']);
-    $serial   = trim($_POST['serial_number']);
-    $typeId   = (int)$_POST['type_id'];
+    $deviceId = (int)($_POST['device_id'] ?? 0);
+    $brand    = trim((string)($_POST['brand'] ?? ''));
+    $model    = trim((string)($_POST['model'] ?? ''));
+    $serial   = trim((string)($_POST['serial_number'] ?? ''));
+    $typeId   = (int)($_POST['type_id'] ?? 0);
 
-    $stmt = $pdo->prepare("UPDATE Devices SET brand = :brand, model = :model, serial_number = :serial, type_id = :type_id WHERE device_id = :id");
-    if ($stmt->execute(['brand' => $brand, 'model' => $model, 'serial' => $serial, 'type_id' => $typeId, 'id' => $deviceId])) {
-        setFlash('success', "Device #{$deviceId} updated successfully!");
+    try {
+        $stmt = $pdo->prepare('
+            UPDATE Devices
+            SET brand = :brand, model = :model, serial_number = :serial, type_id = :type_id
+            WHERE device_id = :id
+        ');
+
+        if ($stmt->execute([
+            'brand'   => $brand,
+            'model'   => $model,
+            'serial'  => $serial,
+            'type_id' => $typeId,
+            'id'      => $deviceId,
+        ])) {
+            setFlash('success', "Device #{$deviceId} updated successfully!");
+        }
+    } catch (PDOException $e) {
+        setFlash('error', 'Cannot update device: serial number must be unique.');
     }
+
     header('Location: devices.php');
     exit;
 }
 
-// GET-фільтри та пошук
-$searchQ     = trim($_GET['q'] ?? '');
-$filterKind  = trim($_GET['device_kind'] ?? '');
-$filterBrand = trim($_GET['brand'] ?? '');
+// Формування параметрів фільтрації та живого пошуку
+$searchQ     = trim((string)($_GET['q'] ?? ''));
+$filterKind  = trim((string)($_GET['device_kind'] ?? ''));
+$filterBrand = trim((string)($_GET['brand'] ?? ''));
 
 $whereClauses = [];
-$params = [];
+$params       = [];
 
 if ($searchQ !== '') {
-    $whereClauses[] = "(d.serial_number LIKE :q_sn OR d.model LIKE :q_model OR d.brand LIKE :q_brand OR c.name LIKE :q_owner)";
+    $whereClauses[]    = '(CAST(d.device_id AS CHAR) = :q_exact OR d.serial_number LIKE :q_sn OR d.model LIKE :q_model OR d.brand LIKE :q_brand OR c.name LIKE :q_owner)';
+    $params['q_exact'] = ltrim($searchQ, '#');
     $params['q_sn']    = '%' . $searchQ . '%';
     $params['q_model'] = '%' . $searchQ . '%';
     $params['q_brand'] = '%' . $searchQ . '%';
@@ -90,42 +136,44 @@ if ($searchQ !== '') {
 }
 
 if (in_array($filterKind, ['Laptop', 'Desktop PC', 'Workstation', 'Server'], true)) {
-    $whereClauses[] = "dt.device_kind = :dkind";
+    $whereClauses[]  = 'dt.device_kind = :dkind';
     $params['dkind'] = $filterKind;
 }
 
 if ($filterBrand !== '') {
-    $whereClauses[] = "d.brand = :brand";
+    $whereClauses[]  = 'd.brand = :brand';
     $params['brand'] = $filterBrand;
 }
 
 $whereSql = count($whereClauses) > 0 ? 'WHERE ' . implode(' AND ', $whereClauses) : '';
 
-// Пагінація (по 5 записів)
+// Підрахунок загальної кількості записів для пагінації
 $perPage = 5;
-$page = max(1, (int)($_GET['page'] ?? 1));
+$page    = max(1, (int)($_GET['page'] ?? 1));
 
 $countStmt = $pdo->prepare("
     SELECT COUNT(*)
     FROM Devices d
     JOIN Clients c ON d.client_id = c.client_id
     JOIN Device_Types dt ON d.type_id = dt.type_id
-    $whereSql
+    {$whereSql}
 ");
 $countStmt->execute($params);
-$totalRows = (int)$countStmt->fetchColumn();
+
+$totalRows  = (int)$countStmt->fetchColumn();
 $totalPages = max(1, (int)ceil($totalRows / $perPage));
 if ($page > $totalPages) {
     $page = $totalPages;
 }
 $offset = ($page - 1) * $perPage;
 
+// Вибірка пристроїв поточної сторінки з даними власника та категорії
 $devicesStmt = $pdo->prepare("
     SELECT d.*, c.name AS owner_name, dt.device_kind, dt.service_category
     FROM Devices d
     JOIN Clients c ON d.client_id = c.client_id
     JOIN Device_Types dt ON d.type_id = dt.type_id
-    $whereSql
+    {$whereSql}
     ORDER BY d.device_id DESC
     LIMIT :limit OFFSET :offset
 ");
@@ -137,14 +185,16 @@ $devicesStmt->bindValue(':offset', $offset, PDO::PARAM_INT);
 $devicesStmt->execute();
 $devices = $devicesStmt->fetchAll();
 
-$brandsList  = $pdo->query("SELECT DISTINCT brand FROM Devices ORDER BY brand ASC")->fetchAll(PDO::FETCH_COLUMN);
-$clients     = $pdo->query("SELECT client_id, name FROM Clients ORDER BY name ASC")->fetchAll();
-$deviceTypes = $pdo->query("SELECT type_id, CONCAT(device_kind, ' (', service_category, ')') AS category_info FROM Device_Types")->fetchAll();
+// Довідкові списки для фільтрів та форм створення/редагування
+$brandsList  = $pdo->query('SELECT DISTINCT brand FROM Devices ORDER BY brand ASC')->fetchAll(PDO::FETCH_COLUMN);
+$clients     = $pdo->query('SELECT client_id, name FROM Clients ORDER BY name ASC')->fetchAll();
+$deviceTypes = $pdo->query("SELECT type_id, CONCAT(device_kind, ' (', service_category, ')') AS category_info FROM Device_Types ORDER BY type_id ASC")->fetchAll();
 
+// Отримання даних пристрою для модального вікна редагування
 $editDevice = null;
 if ($canManageDevices && isset($_GET['edit_id'])) {
     $editId = (int)$_GET['edit_id'];
-    $stmt = $pdo->prepare("SELECT * FROM Devices WHERE device_id = :id");
+    $stmt   = $pdo->prepare('SELECT * FROM Devices WHERE device_id = :id');
     $stmt->execute(['id' => $editId]);
     $editDevice = $stmt->fetch();
 }
@@ -155,7 +205,7 @@ if ($canManageDevices && isset($_GET['edit_id'])) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CyberFix Admin - Devices</title>
-    <link rel="stylesheet" href="../assets/css/style_admin.css?v=3">
+    <link rel="stylesheet" href="../assets/css/style_admin.css?v=7">
     <link rel="icon" type="image/png" href="../assets/img/logo.png">
 </head>
 <body>
@@ -167,14 +217,13 @@ if ($canManageDevices && isset($_GET['edit_id'])) {
 
         <?php renderFlash(); ?>
 
-        <!-- 1. БЛОК ФІЛЬТРІВ -->
         <div class="admin-section-box">
             <h3>Filter Devices</h3>
             <form action="devices.php" method="GET" id="filterForm">
-                <input type="hidden" name="q" id="filterHiddenQ" value="<?= htmlspecialchars($searchQ) ?>">
+                <input type="hidden" name="q" id="filterHiddenQ" value="<?= htmlspecialchars($searchQ, ENT_QUOTES) ?>">
                 <div class="form-grid">
                     <div class="form-group">
-                        <label>Device Type</label>
+                        <label for="filterDeviceKind">Device Type</label>
                         <select name="device_kind" id="filterDeviceKind">
                             <option value="">-- All Types --</option>
                             <option value="Laptop" <?= $filterKind === 'Laptop' ? 'selected' : '' ?>>Laptop</option>
@@ -184,113 +233,124 @@ if ($canManageDevices && isset($_GET['edit_id'])) {
                         </select>
                     </div>
                     <div class="form-group">
-                        <label>Brand</label>
+                        <label for="filterBrand">Brand</label>
                         <select name="brand" id="filterBrand">
                             <option value="">-- All Brands --</option>
                             <?php foreach ($brandsList as $br): ?>
-                                <option value="<?= htmlspecialchars($br) ?>" <?= $filterBrand === $br ? 'selected' : '' ?>>
-                                    <?= htmlspecialchars($br) ?>
+                                <option value="<?= htmlspecialchars((string)$br, ENT_QUOTES) ?>" <?= $filterBrand === $br ? 'selected' : '' ?>>
+                                    <?= htmlspecialchars((string)$br) ?>
                                 </option>
                             <?php endforeach; ?>
                         </select>
                     </div>
                 </div>
-                <div style="display: flex; gap: 10px; margin-top: 15px;">
+                <div class="filter-actions-row">
                     <button type="submit" class="btn-primary">Apply Filters</button>
                     <a href="devices.php" class="btn-secondary">Reset All</a>
                 </div>
             </form>
 
-            <h3 style="margin-top: 15px;">Instant Device Search</h3>
-            <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
-                <div class="form-group" style="flex: 1; min-width: 260px; margin-bottom: 0;">
-                    <label>Search by Serial Number, Model, Brand or Owner</label>
-                    <input type="text" id="liveSearchInput" name="q" value="<?= htmlspecialchars($searchQ) ?>" placeholder="Start typing SN-..., ROG, Olena..." autocomplete="off">
+            <div class="search-bar-row">
+                <div class="form-group search-input-wrap">
+                    <label for="liveSearchInput">Instant Device Search (ID, Serial Number, Model, Brand or Owner)</label>
+                    <input type="text"
+                           id="liveSearchInput"
+                           name="q"
+                           value="<?= htmlspecialchars($searchQ, ENT_QUOTES) ?>"
+                           data-search-url="devices.php"
+                           data-results-container="devicesResultsContainer"
+                           data-filters="filterDeviceKind,filterBrand"
+                           placeholder="Start typing #ID, SN-..., ROG, Olena..."
+                           autocomplete="off">
                 </div>
-                <button type="button" id="clearSearchBtn" class="btn-secondary" style="<?= $searchQ === '' ? 'display: none;' : '' ?>">Clear Search</button>
+                <button type="button" id="clearSearchBtn" class="btn-secondary <?= $searchQ === '' ? 'd-none' : '' ?>">Clear Search</button>
             </div>
 
-            <h3 style="margin-top: 15px;">Registered Devices (Found: <?= $totalRows ?>)</h3>
-            <div class="table-responsive" id="devicesResultsContainer">
-                <table class="admin-table">
-                    <thead>
-                        <tr>
-                            <th>ID</th>
-                            <th>Brand & Model</th>
-                            <th>Serial Number</th>
-                            <th>Owner</th>
-                            <th>Category</th>
-                            <th>First Service</th>
-                            <?php if ($canManageDevices): ?>
-                                <th>Action</th>
-                            <?php endif; ?>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php if (count($devices) > 0): ?>
-                            <?php foreach ($devices as $dv): ?>
-                                <tr>
-                                    <td><strong>#<?= $dv['device_id'] ?></strong></td>
-                                    <td><?= htmlspecialchars($dv['brand'] . ' ' . $dv['model']) ?></td>
-                                    <td><code><?= htmlspecialchars($dv['serial_number']) ?></code></td>
-                                    <td><?= htmlspecialchars($dv['owner_name']) ?></td>
-                                    <td><?= htmlspecialchars($dv['device_kind']) ?> (<?= htmlspecialchars($dv['service_category']) ?>)</td>
-                                    <td><?= htmlspecialchars(date('Y-m-d', strtotime($dv['first_service_date']))) ?></td>
-                                    <?php if ($canManageDevices): ?>
-                                    <td>
-                                        <a href="devices.php?edit_id=<?= $dv['device_id'] ?>" class="btn-primary btn-sm">Edit</a>
-                                    </td>
-                                    <?php endif; ?>
-                                </tr>
-                            <?php endforeach; ?>
-                        <?php else: ?>
+            <div id="devicesResultsContainer">
+                <h3 class="mt-20">Registered Devices (Found: <?= $totalRows ?>)</h3>
+                <div class="table-responsive">
+                    <table class="admin-table">
+                        <thead>
                             <tr>
-                                <td colspan="<?= $canManageDevices ? 7 : 6 ?>" style="text-align: center; color: #837a9c;">No devices match your filter criteria.</td>
+                                <th>ID</th>
+                                <th>Brand &amp; Model</th>
+                                <th>Serial Number</th>
+                                <th>Owner</th>
+                                <th>Category</th>
+                                <th>First Service</th>
+                                <?php if ($canManageDevices): ?>
+                                    <th>Action</th>
+                                <?php endif; ?>
                             </tr>
-                        <?php endif; ?>
-                    </tbody>
-                </table>
+                        </thead>
+                        <tbody>
+                            <?php if (count($devices) > 0): ?>
+                                <?php foreach ($devices as $dv): ?>
+                                    <tr>
+                                        <td><strong>#<?= (int)$dv['device_id'] ?></strong></td>
+                                        <td><?= htmlspecialchars((string)$dv['brand'] . ' ' . (string)$dv['model']) ?></td>
+                                        <td><code><?= htmlspecialchars((string)$dv['serial_number']) ?></code></td>
+                                        <td><?= htmlspecialchars((string)$dv['owner_name']) ?></td>
+                                        <td><?= htmlspecialchars((string)$dv['device_kind']) ?> (<?= htmlspecialchars((string)$dv['service_category']) ?>)</td>
+                                        <td><?= htmlspecialchars(date('Y-m-d', strtotime((string)$dv['first_service_date']))) ?></td>
+                                        <?php if ($canManageDevices): ?>
+                                            <td>
+                                                <div class="table-actions">
+                                                    <a href="devices.php?edit_id=<?= (int)$dv['device_id'] ?>" class="btn-primary btn-sm">Edit</a>
+                                                </div>
+                                            </td>
+                                        <?php endif; ?>
+                                    </tr>
+                                <?php endforeach; ?>
+                            <?php else: ?>
+                                <tr>
+                                    <td colspan="<?= $canManageDevices ? 7 : 6 ?>" class="table-empty">No devices match your filter criteria.</td>
+                                </tr>
+                            <?php endif; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <?php renderPagination($page, $totalPages, $_GET); ?>
             </div>
-            <?php renderPagination($page, $totalPages, $_GET); ?>
         </div>
 
         <?php if ($canManageDevices): ?>
-        <div class="admin-section-box">
-            <h3>Add New Device</h3>
-            <form action="devices.php" method="POST">
-                <div class="form-grid">
-                    <div class="form-group">
-                        <label>Owner Client</label>
-                        <select name="client_id" required>
-                            <?php foreach ($clients as $cl): ?>
-                                <option value="<?= $cl['client_id'] ?>"><?= htmlspecialchars($cl['name']) ?></option>
-                            <?php endforeach; ?>
-                        </select>
+            <div class="admin-section-box">
+                <h3>Add New Device</h3>
+                <form action="devices.php" method="POST">
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label for="newDeviceClient">Owner Client</label>
+                            <select name="client_id" id="newDeviceClient" required>
+                                <?php foreach ($clients as $cl): ?>
+                                    <option value="<?= (int)$cl['client_id'] ?>"><?= htmlspecialchars((string)$cl['name']) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="newDeviceType">Device Type</label>
+                            <select name="type_id" id="newDeviceType" required>
+                                <?php foreach ($deviceTypes as $dt): ?>
+                                    <option value="<?= (int)$dt['type_id'] ?>"><?= htmlspecialchars((string)$dt['category_info']) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="newDeviceBrand">Brand</label>
+                            <input type="text" name="brand" id="newDeviceBrand" required placeholder="e.g. ASUS">
+                        </div>
+                        <div class="form-group">
+                            <label for="newDeviceModel">Model</label>
+                            <input type="text" name="model" id="newDeviceModel" required placeholder="e.g. Zephyrus G14">
+                        </div>
+                        <div class="form-group">
+                            <label for="newDeviceSerial">Serial Number</label>
+                            <input type="text" name="serial_number" id="newDeviceSerial" required placeholder="e.g. SN-4412901">
+                        </div>
                     </div>
-                    <div class="form-group">
-                        <label>Device Type</label>
-                        <select name="type_id" required>
-                            <?php foreach ($deviceTypes as $dt): ?>
-                                <option value="<?= $dt['type_id'] ?>"><?= htmlspecialchars($dt['category_info']) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label>Brand</label>
-                        <input type="text" name="brand" required placeholder="e.g. ASUS">
-                    </div>
-                    <div class="form-group">
-                        <label>Model</label>
-                        <input type="text" name="model" required placeholder="e.g. Zephyrus G14">
-                    </div>
-                    <div class="form-group">
-                        <label>Serial Number</label>
-                        <input type="text" name="serial_number" required placeholder="e.g. SN-4412901">
-                    </div>
-                </div>
-                <button type="submit" name="add_device" class="btn-primary mt-20">Add Device</button>
-            </form>
-        </div>
+                    <button type="submit" name="add_device" class="btn-primary mt-20">Add Device</button>
+                </form>
+            </div>
         <?php endif; ?>
     </div>
 
@@ -298,43 +358,48 @@ if ($canManageDevices && isset($_GET['edit_id'])) {
         <div class="modal-overlay active">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h3>Edit Device #<?= $editDevice['device_id'] ?></h3>
+                    <h3>Edit Device #<?= (int)$editDevice['device_id'] ?></h3>
                     <a href="devices.php" class="close-btn">&times;</a>
                 </div>
                 <form action="devices.php" method="POST">
-                    <input type="hidden" name="device_id" value="<?= $editDevice['device_id'] ?>">
+                    <input type="hidden" name="device_id" value="<?= (int)$editDevice['device_id'] ?>">
                     <div class="form-grid">
-                        <div class="form-group" style="grid-column: 1 / -1;">
-                            <label>Brand</label>
-                            <input type="text" name="brand" value="<?= htmlspecialchars($editDevice['brand']) ?>" required>
+                        <div class="form-group col-span-full">
+                            <label for="editDeviceBrand">Brand</label>
+                            <input type="text" name="brand" id="editDeviceBrand" value="<?= htmlspecialchars((string)$editDevice['brand'], ENT_QUOTES) ?>" required>
                         </div>
-                        <div class="form-group" style="grid-column: 1 / -1;">
-                            <label>Model</label>
-                            <input type="text" name="model" value="<?= htmlspecialchars($editDevice['model']) ?>" required>
+                        <div class="form-group col-span-full">
+                            <label for="editDeviceModel">Model</label>
+                            <input type="text" name="model" id="editDeviceModel" value="<?= htmlspecialchars((string)$editDevice['model'], ENT_QUOTES) ?>" required>
                         </div>
-                        <div class="form-group" style="grid-column: 1 / -1;">
-                            <label>Serial Number</label>
-                            <input type="text" name="serial_number" value="<?= htmlspecialchars($editDevice['serial_number']) ?>" required>
+                        <div class="form-group col-span-full">
+                            <label for="editDeviceSerial">Serial Number</label>
+                            <input type="text" name="serial_number" id="editDeviceSerial" value="<?= htmlspecialchars((string)$editDevice['serial_number'], ENT_QUOTES) ?>" required>
                         </div>
-                        <div class="form-group" style="grid-column: 1 / -1;">
-                            <label>Category</label>
-                            <select name="type_id">
+                        <div class="form-group col-span-full">
+                            <label for="editDeviceType">Category</label>
+                            <select name="type_id" id="editDeviceType">
                                 <?php foreach ($deviceTypes as $dt): ?>
-                                    <option value="<?= $dt['type_id'] ?>" <?= $editDevice['type_id'] == $dt['type_id'] ? 'selected' : '' ?>>
-                                        <?= htmlspecialchars($dt['category_info']) ?>
+                                    <option value="<?= (int)$dt['type_id'] ?>" <?= (int)$editDevice['type_id'] === (int)$dt['type_id'] ? 'selected' : '' ?>>
+                                        <?= htmlspecialchars((string)$dt['category_info']) ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
                     </div>
-                    <div class="btn-group mt-20" style="justify-content: space-between; align-items: center;">
+                    <div class="btn-group mt-20 modal-footer-actions">
                         <?php if ($isSuperadmin): ?>
-                        <button type="submit" name="delete_device" class="btn-danger" onclick="return confirm('Are you sure you want to delete this device?');">Delete Device</button>
+                            <button type="submit"
+                                    name="delete_device"
+                                    class="btn-danger"
+                                    data-confirm="Are you sure you want to delete device #<?= (int)$editDevice['device_id'] ?>?">
+                                Delete Device
+                            </button>
                         <?php else: ?>
-                        <span></span>
+                            <span></span>
                         <?php endif; ?>
 
-                        <div style="display: flex; gap: 10px;">
+                        <div class="flex-row">
                             <a href="devices.php" class="btn-secondary">Cancel</a>
                             <button type="submit" name="update_device" class="btn-primary">Save Changes</button>
                         </div>
@@ -350,69 +415,6 @@ if ($canManageDevices && isset($_GET['edit_id'])) {
         </div>
     </footer>
 
-<script>
-const searchInput = document.getElementById('liveSearchInput');
-const clearBtn = document.getElementById('clearSearchBtn');
-const resultsContainer = document.getElementById('devicesResultsContainer');
-const filterHiddenQ = document.getElementById('filterHiddenQ');
-
-let activeController = null;
-let debounceTimer = null;
-
-function fetchDevicesResults(queryVal) {
-    if (activeController) {
-        activeController.abort();
-    }
-    activeController = new AbortController();
-
-    const kindVal  = document.getElementById('filterDeviceKind')?.value || '';
-    const brandVal = document.getElementById('filterBrand')?.value || '';
-
-    if (filterHiddenQ) filterHiddenQ.value = queryVal;
-    if (clearBtn) clearBtn.style.display = queryVal.length > 0 ? 'inline-block' : 'none';
-
-    const params = new URLSearchParams();
-    if (queryVal !== '') params.set('q', queryVal);
-    if (kindVal !== '') params.set('device_kind', kindVal);
-    if (brandVal !== '') params.set('brand', brandVal);
-
-    const newUrl = 'devices.php' + (params.toString() ? '?' + params.toString() : '');
-    window.history.replaceState({}, '', newUrl);
-
-    fetch(newUrl, { signal: activeController.signal })
-        .then(res => res.text())
-        .then(html => {
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(html, 'text/html');
-            const newBox = doc.getElementById('devicesResultsContainer');
-            if (newBox && resultsContainer) {
-                resultsContainer.innerHTML = newBox.innerHTML;
-            }
-        })
-        .catch(err => {
-            if (err.name !== 'AbortError') {
-                console.error(err);
-            }
-        });
-}
-
-if (searchInput) {
-    searchInput.addEventListener('input', function () {
-        clearTimeout(debounceTimer);
-        const val = searchInput.value;
-        debounceTimer = setTimeout(() => {
-            fetchDevicesResults(val);
-        }, 200);
-    });
-}
-
-if (clearBtn && searchInput) {
-    clearBtn.addEventListener('click', function () {
-        searchInput.value = '';
-        searchInput.focus();
-        fetchDevicesResults('');
-    });
-}
-</script>
+    <script src="../assets/js/admin.js?v=2"></script>
 </body>
 </html>
