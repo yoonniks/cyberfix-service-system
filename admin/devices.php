@@ -5,7 +5,7 @@ declare(strict_types=1);
 /**
  * Сторінка керування реєстром апаратних пристроїв сервісного центру CyberFix.
  * Забезпечує реєстрацію, редагування, видалення, фільтрацію за типом і брендом,
- * миттєвий AJAX-пошук та посторінкову навігацію.
+ * миттєвий AJAX-пошук, перехід до історії обслуговування та посторінкову навігацію.
  */
 
 require_once '../includes/auth.php';
@@ -278,9 +278,7 @@ if ($canManageDevices && isset($_GET['edit_id'])) {
                                 <th>Owner</th>
                                 <th>Category</th>
                                 <th>First Service</th>
-                                <?php if ($canManageDevices): ?>
-                                    <th>Action</th>
-                                <?php endif; ?>
+                                <th>Action</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -293,18 +291,19 @@ if ($canManageDevices && isset($_GET['edit_id'])) {
                                         <td><?= htmlspecialchars((string)$dv['owner_name']) ?></td>
                                         <td><?= htmlspecialchars((string)$dv['device_kind']) ?> (<?= htmlspecialchars((string)$dv['service_category']) ?>)</td>
                                         <td><?= htmlspecialchars(date('Y-m-d', strtotime((string)$dv['first_service_date']))) ?></td>
-                                        <?php if ($canManageDevices): ?>
-                                            <td>
-                                                <div class="table-actions">
+                                        <td>
+                                            <div class="table-actions">
+                                                <a href="device_history.php?device_id=<?= (int)$dv['device_id'] ?>" class="btn-secondary btn-sm">History</a>
+                                                <?php if ($canManageDevices): ?>
                                                     <a href="devices.php?edit_id=<?= (int)$dv['device_id'] ?>" class="btn-primary btn-sm">Edit</a>
-                                                </div>
-                                            </td>
-                                        <?php endif; ?>
+                                                <?php endif; ?>
+                                            </div>
+                                        </td>
                                     </tr>
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="<?= $canManageDevices ? 7 : 6 ?>" class="table-empty">No devices match your filter criteria.</td>
+                                    <td colspan="7" class="table-empty">No devices match your filter criteria.</td>
                                 </tr>
                             <?php endif; ?>
                         </tbody>

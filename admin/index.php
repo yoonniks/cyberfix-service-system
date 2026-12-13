@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * Головна сторінка керування замовленнями сервісного центру CyberFix.
- * Забезпечує фільтрацію, живий AJAX-пошук, контроль черги інженерів, створення та редагування замовлень.
+ * Забезпечує фільтрацію, сортування, живий AJAX-пошук, контроль черги інженерів, створення та редагування замовлень.
  */
 
 require_once '../includes/auth.php';
@@ -66,7 +66,7 @@ function getEngineerQueueStats(PDO $pdo, int $employeeId, ?int $excludeOrderId =
  * Розраховує орієнтовну дату та час дедлайну з урахуванням поточного навантаження майстра (6 год/день).
  *
  * @param float $queuedHours Кількість годин уже в черзі інженера.
- * @param float $orderHours Орієнтовна тривалість нового замовлення.
+ * @param float $orderHours Орієнтовна тривасть нового замовлення.
  * @return string
  */
 function calculateDeadlineFromQueue(float $queuedHours, float $orderHours): string
@@ -362,12 +362,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_order'])) {
     exit;
 }
 
-// Побудова умов фільтрації та пошуку замовлень
+// Побудова умов фільтрації, сортування та пошуку замовлень
 $searchQ        = trim((string)($_GET['q'] ?? ''));
 $filterStatus   = trim((string)($_GET['status'] ?? 'active_only'));
 $filterEngineer = (int)($_GET['engineer_id'] ?? 0);
 $dateFrom       = trim((string)($_GET['date_from'] ?? ''));
 $dateTo         = trim((string)($_GET['date_to'] ?? ''));
+$sortBy         = trim((string)($_GET['sort'] ?? 'default'));
+
+$allowedSorts = ['default', 'date_desc', 'date_asc', 'deadline_asc', 'deadline_desc', 'cost_desc', 'cost_asc'];
+if (!in_array($sortBy, $allowedSorts, true)) {
+    $sortBy = 'default';
+}
 
 $whereClauses = [];
 $params       = [];
@@ -411,7 +417,7 @@ if ($searchQ !== '') {
 
 $whereSql = count($whereClauses) > 0 ? 'WHERE ' . implode(' AND ', $whereClauses) : '';
 
-$perPage = 6;
+$perPage = 5;
 $page    = max(1, (int)($_GET['page'] ?? 1));
 
 $countStmt = $pdo->prepare("
@@ -429,7 +435,7 @@ if ($page > $totalPages) {
 }
 $offset = ($page - 1) * $perPage;
 
-$orderBySql = ($currentRole === 'engineer')
+$defaultOrderBySql = ($currentRole === 'engineer')
     ? "ORDER BY
         CASE
             WHEN o.order_status = 'Completed' THEN 3
@@ -440,7 +446,17 @@ $orderBySql = ($currentRole === 'engineer')
         (o.deadline IS NULL) ASC,
         o.deadline ASC,
         o.order_date ASC"
-    : "ORDER BY CASE WHEN o.order_status NOT IN ('Ready', 'Completed') AND o.deadline IS NOT NULL AND o.deadline < NOW() THEN 0 ELSE 1 END ASC, o.order_date DESC";
+    : "ORDER BY CASE WHEN o.order_status NOT IN ('Ready', 'Completed') AND o.deadline IS NOT NULL AND o.deadline < NOW() THEN 0 ELSE 1 END ASC, o.order_date DESC, o.order_id DESC";
+
+$orderBySql = match ($sortBy) {
+    'date_desc'     => 'ORDER BY o.order_date DESC, o.order_id DESC',
+    'date_asc'      => 'ORDER BY o.order_date ASC, o.order_id ASC',
+    'deadline_asc'  => 'ORDER BY (o.deadline IS NULL) ASC, o.deadline ASC, o.order_id ASC',
+    'deadline_desc' => 'ORDER BY (o.deadline IS NULL) ASC, o.deadline DESC, o.order_id DESC',
+    'cost_desc'     => 'ORDER BY o.total_cost DESC, o.order_id DESC',
+    'cost_asc'      => 'ORDER BY o.total_cost ASC, o.order_id ASC',
+    default         => $defaultOrderBySql,
+};
 
 $ordersStmt = $pdo->prepare("
     SELECT
@@ -561,12 +577,12 @@ $overdue_count = (int)$pdo->query("SELECT COUNT(*) FROM Orders WHERE order_statu
     </div>
 
     <div class="admin-section-box">
-        <h3>Filter Orders</h3>
+        <h3>Filter &amp; Sort Orders</h3>
         <form action="index.php" method="GET" id="filterForm">
             <input type="hidden" name="q" id="filterHiddenQ" value="<?= htmlspecialchars($searchQ) ?>">
             <div class="form-grid">
                 <div class="form-group">
-                    <label>Order Status</label>
+                    <label for="filterStatus">Order Status</label>
                     <select name="status" id="filterStatus">
                         <option value="active_only" <?= $filterStatus === 'active_only' ? 'selected' : '' ?>>All Active (Not Completed)</option>
                         <option value="overdue_only" <?= $filterStatus === 'overdue_only' ? 'selected' : '' ?>>Overdue Only</option>
@@ -580,7 +596,7 @@ $overdue_count = (int)$pdo->query("SELECT COUNT(*) FROM Orders WHERE order_statu
                 </div>
                 <?php if ($currentRole !== 'engineer'): ?>
                 <div class="form-group">
-                    <label>Lead Engineer</label>
+                    <label for="filterEngineer">Lead Engineer</label>
                     <select name="engineer_id" id="filterEngineer">
                         <option value="0">-- All Engineers --</option>
                         <?php foreach ($allEngineers as $eng): ?>
@@ -592,12 +608,24 @@ $overdue_count = (int)$pdo->query("SELECT COUNT(*) FROM Orders WHERE order_statu
                 </div>
                 <?php endif; ?>
                 <div class="form-group">
-                    <label>Date From</label>
+                    <label for="filterDateFrom">Date From</label>
                     <input type="date" name="date_from" id="filterDateFrom" value="<?= htmlspecialchars($dateFrom) ?>">
                 </div>
                 <div class="form-group">
-                    <label>Date To</label>
+                    <label for="filterDateTo">Date To</label>
                     <input type="date" name="date_to" id="filterDateTo" value="<?= htmlspecialchars($dateTo) ?>">
+                </div>
+                <div class="form-group">
+                    <label for="filterSort">Sort By</label>
+                    <select name="sort" id="filterSort">
+                        <option value="default" <?= $sortBy === 'default' ? 'selected' : '' ?>>Priority Queue (Default)</option>
+                        <option value="date_desc" <?= $sortBy === 'date_desc' ? 'selected' : '' ?>>Created Date: Newest First</option>
+                        <option value="date_asc" <?= $sortBy === 'date_asc' ? 'selected' : '' ?>>Created Date: Oldest First</option>
+                        <option value="deadline_asc" <?= $sortBy === 'deadline_asc' ? 'selected' : '' ?>>Deadline: Nearest First</option>
+                        <option value="deadline_desc" <?= $sortBy === 'deadline_desc' ? 'selected' : '' ?>>Deadline: Latest First</option>
+                        <option value="cost_desc" <?= $sortBy === 'cost_desc' ? 'selected' : '' ?>>Price: High to Low ($)</option>
+                        <option value="cost_asc" <?= $sortBy === 'cost_asc' ? 'selected' : '' ?>>Price: Low to High ($)</option>
+                    </select>
                 </div>
             </div>
             <div class="filter-actions-row">
@@ -608,14 +636,14 @@ $overdue_count = (int)$pdo->query("SELECT COUNT(*) FROM Orders WHERE order_statu
 
         <div class="search-bar-row">
             <div class="form-group search-input-wrap">
-                <label>Search by Order ID, Client Name, Phone or Device</label>
+                <label for="liveSearchInput">Search by Order ID, Client Name, Phone or Device</label>
                 <input type="text"
                        id="liveSearchInput"
                        name="q"
                        value="<?= htmlspecialchars($searchQ) ?>"
                        data-search-url="index.php"
                        data-results-container="ordersResultsContainer"
-                       data-filters="filterStatus,filterEngineer,filterDateFrom,filterDateTo"
+                       data-filters="filterStatus,filterEngineer,filterDateFrom,filterDateTo,filterSort"
                        placeholder="Start typing #ID, client name, phone or model..."
                        autocomplete="off">
             </div>
@@ -645,7 +673,7 @@ $overdue_count = (int)$pdo->query("SELECT COUNT(*) FROM Orders WHERE order_statu
                                 <tr>
                                     <td>
                                         <strong>#<?= (int)$row['order_id'] ?></strong>
-                                        <?php if ($currentRole === 'engineer' && !in_array($row['order_status'], ['Ready', 'Completed'], true) && $filterStatus === 'active_only' && $searchQ === ''): ?>
+                                        <?php if ($currentRole === 'engineer' && !in_array($row['order_status'], ['Ready', 'Completed'], true) && $filterStatus === 'active_only' && $searchQ === '' && $sortBy === 'default'): ?>
                                             <?php $queuePos = $offset + $idx + 1; ?>
                                             <br><span class="status-badge badge-queue">Queue #<?= $queuePos ?></span>
                                         <?php endif; ?>
